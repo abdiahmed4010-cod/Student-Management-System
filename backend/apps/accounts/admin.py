@@ -12,12 +12,18 @@ from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from django.contrib.auth.forms import ReadOnlyPasswordHashField
 from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import PermissionDenied
 
 from apps.accounts.models import User, UserPermission
+from apps.accounts.rbac import validate_teacher_ceiling
+from config.admin_security import RBACInlineMixin, RBACModelAdminMixin
 
 
-class UserPermissionInline(admin.TabularInline):
+class UserPermissionInline(RBACInlineMixin, admin.TabularInline):
     model = UserPermission
+    rbac_module = "users"
+    allow_delete = False
+    can_delete = False
     extra = 0
     fields = (
         "module",
@@ -29,6 +35,28 @@ class UserPermissionInline(admin.TabularInline):
         "can_print",
         "can_export",
     )
+
+    def _can_edit_target_permissions(self, request, obj=None) -> bool:
+        if not self._check_rbac(request, "edit"):
+            return False
+        user = request.user
+        if user.is_superuser and user.role == "ADMIN":
+            return True
+        if obj is not None:
+            if obj.is_superuser:
+                return False
+            if obj.pk == user.pk:
+                return False
+        return True
+
+    def has_add_permission(self, request, obj=None):
+        return self._can_edit_target_permissions(request, obj)
+
+    def has_change_permission(self, request, obj=None):
+        return self._can_edit_target_permissions(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 class CustomUserCreationForm(forms.ModelForm):
@@ -128,7 +156,10 @@ class CustomUserChangeForm(forms.ModelForm):
 
 
 @admin.register(User)
-class CustomUserAdmin(BaseUserAdmin):
+class CustomUserAdmin(RBACModelAdminMixin, BaseUserAdmin):
+    rbac_module = "users"
+    allow_delete = True
+
     form = CustomUserChangeForm
     add_form = CustomUserCreationForm
 
@@ -168,9 +199,79 @@ class CustomUserAdmin(BaseUserAdmin):
         ),
     )
 
+    def get_readonly_fields(self, request, obj=None):
+        ro = list(super().get_readonly_fields(request, obj))
+        if not (request.user.is_superuser and request.user.role == "ADMIN"):
+            for flag in ("is_staff", "is_superuser"):
+                if flag not in ro:
+                    ro.append(flag)
+        return tuple(ro)
+
+    def has_change_permission(self, request, obj=None):
+        if not super().has_change_permission(request, obj):
+            return False
+        if obj is not None and obj.is_superuser and not (request.user.is_superuser and request.user.role == "ADMIN"):
+            return False
+        return True
+
+    def has_delete_permission(self, request, obj=None):
+        if not super().has_delete_permission(request, obj):
+            return False
+        if obj is not None:
+            if obj.pk == request.user.pk:
+                return False
+            if obj.is_superuser and not (request.user.is_superuser and request.user.role == "ADMIN"):
+                return False
+        return True
+
+    def save_model(self, request, obj, form, change):
+        if not (request.user.is_superuser and request.user.role == "ADMIN"):
+            if obj.is_superuser or obj.is_staff:
+                if not change:
+                    raise PermissionDenied("Only ADMIN superusers may grant Django staff or superuser privileges.")
+                prev = User.objects.filter(pk=obj.pk).only("is_staff", "is_superuser").first()
+                if prev and (obj.is_superuser != prev.is_superuser or obj.is_staff != prev.is_staff):
+                    raise PermissionDenied("Only ADMIN superusers may modify Django staff or superuser privileges.")
+        super().save_model(request, obj, form, change)
+
+    def save_formset(self, request, form, formset, change):
+        instances = formset.save(commit=False)
+        for inst in instances:
+            if isinstance(inst, UserPermission):
+                flags = {
+                    "can_view": inst.can_view,
+                    "can_add": inst.can_add,
+                    "can_edit": inst.can_edit,
+                    "can_delete": inst.can_delete,
+                    "can_import": inst.can_import,
+                    "can_print": inst.can_print,
+                    "can_export": inst.can_export,
+                }
+                if inst.user.role == "TEACHER":
+                    validate_teacher_ceiling(inst.module, flags)
+                if not (request.user.is_superuser and request.user.role == "ADMIN"):
+                    if inst.user.is_superuser:
+                        raise PermissionDenied("Only ADMIN superusers may modify superuser permissions.")
+                    if inst.user_id == request.user.pk:
+                        raise PermissionDenied("Non-superusers cannot modify their own permissions.")
+                    for flag, enabled in flags.items():
+                        if enabled and not request.user.has_perm(f"{inst.module}.{flag}"):
+                            raise PermissionDenied(f"Cannot grant '{inst.module}.{flag}' without possessing it.")
+            inst.save()
+        for obj in formset.deleted_objects:
+            if isinstance(obj, UserPermission) and obj.user.is_superuser and not (
+                request.user.is_superuser and request.user.role == "ADMIN"
+            ):
+                raise PermissionDenied("Only ADMIN superusers may delete superuser permissions.")
+            obj.delete()
+        formset.save_m2m()
+
 
 @admin.register(UserPermission)
-class UserPermissionAdmin(admin.ModelAdmin):
+class UserPermissionAdmin(RBACModelAdminMixin, admin.ModelAdmin):
+    rbac_module = "users"
+    allow_delete = False
+
     list_display = (
         "user",
         "module",
@@ -185,4 +286,33 @@ class UserPermissionAdmin(admin.ModelAdmin):
     list_filter = ("module", "can_view", "can_add", "can_edit", "can_delete")
     search_fields = ("user__email", "user__full_name", "module")
     ordering = ("user__email", "module")
+
+    def has_change_permission(self, request, obj=None):
+        if not super().has_change_permission(request, obj):
+            return False
+        if obj is not None and obj.user.is_superuser and not (request.user.is_superuser and request.user.role == "ADMIN"):
+            return False
+        return True
+
+    def save_model(self, request, obj, form, change):
+        flags = {
+            "can_view": obj.can_view,
+            "can_add": obj.can_add,
+            "can_edit": obj.can_edit,
+            "can_delete": obj.can_delete,
+            "can_import": obj.can_import,
+            "can_print": obj.can_print,
+            "can_export": obj.can_export,
+        }
+        if obj.user.role == "TEACHER":
+            validate_teacher_ceiling(obj.module, flags)
+        if not (request.user.is_superuser and request.user.role == "ADMIN"):
+            if obj.user.is_superuser:
+                raise PermissionDenied("Only ADMIN superusers may modify superuser permissions.")
+            if obj.user_id == request.user.pk:
+                raise PermissionDenied("Non-superusers cannot modify their own permissions.")
+            for flag, enabled in flags.items():
+                if enabled and not request.user.has_perm(f"{obj.module}.{flag}"):
+                    raise PermissionDenied(f"Cannot grant '{obj.module}.{flag}' without possessing it.")
+        super().save_model(request, obj, form, change)
 

@@ -6,12 +6,11 @@
 import { Data } from './data.js';
 import { Auth } from './auth.js';
 import { Permissions } from './permissions.js';
-import { Components } from './components.js';
+import { Components, escapeHtml } from './components.js';
 import { I18n } from './i18n.js';
 
 let selectedClassId = '';
 let selectedYear = '2026-2027';
-let selectedTerm = 'Term 1';
 
 export const ResultsView = {
   render(container) {
@@ -33,9 +32,18 @@ export const ResultsView = {
     }
 
     const currentClass = classes.find(c => c.id === selectedClassId);
+    const configuredYears = Data.getAcademicYears();
+    if (!selectedYear) {
+      selectedYear = Data.getActiveAcademicYear();
+    }
+    const yearOptions = [...configuredYears];
+    if (selectedYear && !yearOptions.includes(selectedYear)) {
+      yearOptions.unshift(selectedYear);
+    }
+
     const rankingData = selectedClassId 
-      ? Data.calculateRankings(selectedClassId, selectedYear, selectedTerm)
-      : { results: [], midtermExists: false, finalExists: false };
+      ? Data.calculateRankings(selectedClassId, selectedYear)
+      : { results: [], midtermExists: false, finalExists: false, otherExamsSummary: [] };
 
     const results = rankingData.results || [];
     const settings = Data.getSettings();
@@ -53,7 +61,7 @@ export const ResultsView = {
     if (settings.resultCalcMethod === 'weighted') calcLabel = `Weighted (${settings.weightedMidterm}% Midterm / ${settings.weightedFinal}% Final)`;
 
     container.innerHTML = `
-      <div class="space-y-6">
+      <div class="min-w-0 space-y-6">
         <!-- Module Header -->
         <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
@@ -66,69 +74,62 @@ export const ResultsView = {
         </div>
 
         <!-- Filter Bar -->
-        <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-4">
-          <div class="flex flex-wrap items-center gap-3">
-            <div>
+        <div class="min-w-0 bg-white p-4 rounded-xl border border-slate-200 shadow-xs flex flex-wrap items-start justify-between gap-4">
+          <div class="grid w-full min-w-0 flex-1 grid-cols-1 gap-3 sm:grid-cols-2">
+            <div class="min-w-0">
               <label class="block text-[11px] font-semibold text-slate-500 mb-1">${I18n.t('attendance.selectClass')}</label>
-              <select id="rank-class-select" class="py-2 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-semibold text-slate-800">
+              <select id="rank-class-select" class="w-full min-w-0 max-w-full py-2 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-semibold text-slate-800">
                 ${availableClasses.map(c => `
-                  <option value="${c.id}" ${selectedClassId === c.id ? 'selected' : ''}>
-                    ${c.name}
+                  <option value="${escapeHtml(c.id)}" ${selectedClassId === c.id ? 'selected' : ''}>
+                    ${escapeHtml(c.name)}
                   </option>
                 `).join('')}
               </select>
             </div>
 
-            <div>
-              <label class="block text-[11px] font-semibold text-slate-500 mb-1">Academic Year:</label>
-              <input 
-                type="text" 
-                id="rank-year-input" 
-                value="${selectedYear}" 
-                class="py-2 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-medium text-slate-800 w-28"
-              />
-            </div>
-
-            <div>
-              <label class="block text-[11px] font-semibold text-slate-500 mb-1">Term:</label>
-              <select id="rank-term-select" class="py-2 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-medium text-slate-800">
-                <option value="Term 1" ${selectedTerm === 'Term 1' ? 'selected' : ''}>Term 1</option>
-                <option value="Term 2" ${selectedTerm === 'Term 2' ? 'selected' : ''}>Term 2</option>
-                <option value="Term 3" ${selectedTerm === 'Term 3' ? 'selected' : ''}>Term 3</option>
+            <div class="min-w-0">
+              <label for="rank-year-select" class="block text-[11px] font-semibold text-slate-500 mb-1">Academic Year:</label>
+              <select 
+                id="rank-year-select" 
+                class="w-full max-w-full py-2 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-semibold text-slate-800 sm:w-36"
+              >
+                ${yearOptions.map(y => `
+                  <option value="${escapeHtml(y)}" ${selectedYear === y ? 'selected' : ''}>${escapeHtml(y)}</option>
+                `).join('')}
               </select>
             </div>
           </div>
 
           <!-- Formula Info Tag -->
-          <div class="text-right text-xs">
+          <div class="w-full min-w-0 max-w-full text-left text-xs xl:w-auto xl:max-w-[34rem] xl:text-right">
             <span class="text-slate-400 block text-[11px]">Combined Total Rule:</span>
-            <span class="font-semibold text-blue-700 bg-blue-50 px-2.5 py-1 rounded border border-blue-100 inline-block mt-0.5">${calcLabel}</span>
+            <span class="inline-block max-w-full whitespace-normal break-words font-semibold text-blue-700 bg-blue-50 px-2.5 py-1 rounded border border-blue-100 mt-0.5">${escapeHtml(calcLabel)}</span>
           </div>
         </div>
 
         <!-- Summary KPIs -->
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
+        <div class="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <div class="min-w-0 bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
             <span class="text-slate-400 block text-[11px] font-bold uppercase">${I18n.t('results.topStudent')}</span>
-            <h3 class="text-base font-bold text-slate-900 mt-1 truncate">${topPerformer ? topPerformer.studentName : '—'}</h3>
+            <h3 class="mt-1 break-words text-base font-bold text-slate-900">${escapeHtml(topPerformer ? topPerformer.studentName : '—')}</h3>
             <p class="text-xs text-blue-600 mt-0.5">${topPerformer ? `Score: ${topPerformer.combinedTotal} pts` : '—'}</p>
           </div>
 
-          <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
+          <div class="min-w-0 bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
             <span class="text-slate-400 block text-[11px] font-bold uppercase">${I18n.t('results.classAvg')}</span>
             <h3 class="text-xl font-bold text-slate-900 mt-1 tabular-nums">${avgScore} pts</h3>
             <p class="text-xs text-slate-500 mt-0.5">Across ${rankedStudents.length} graded students</p>
           </div>
 
-          <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
+          <div class="min-w-0 bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
             <span class="text-slate-400 block text-[11px] font-bold uppercase">${I18n.t('results.highestScore')}</span>
             <h3 class="text-xl font-bold text-emerald-600 mt-1 tabular-nums">${highestScore} pts</h3>
             <p class="text-xs text-slate-500 mt-0.5">Peak benchmark</p>
           </div>
 
-          <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
+          <div class="min-w-0 bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
             <span class="text-slate-400 block text-[11px] font-bold uppercase">Exam Status</span>
-            <div class="mt-1 flex items-center gap-2 text-xs">
+            <div class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
               <span class="inline-flex items-center gap-1 ${rankingData.midtermExists ? 'text-emerald-700 font-semibold' : 'text-slate-400'}">
                 ${Components.icon(rankingData.midtermExists ? 'check' : 'x', 'w-3.5 h-3.5')} ${I18n.t('examinations.midterm')}
               </span>
@@ -142,24 +143,29 @@ export const ResultsView = {
         </div>
 
         <!-- Ranking Table -->
-        <div class="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-          <div class="p-3 bg-slate-50/80 border-b border-slate-200 flex items-center justify-between text-xs text-slate-500">
-            <span>Roster for <strong>${currentClass ? currentClass.name : ''}</strong> · ${results.length} total students</span>
+        <div class="w-full min-w-0 bg-white rounded-xl border border-slate-200 shadow-xs">
+          <div class="flex flex-wrap items-center justify-between gap-2 p-3 bg-slate-50/80 border-b border-slate-200 text-xs text-slate-500">
+            <span>Roster for <strong>${escapeHtml(currentClass ? currentClass.name : '')}</strong> · ${results.length} total students</span>
             <span>Positions strictly calculated with consistent tie-breaking</span>
           </div>
+          ${isAdmin && rankedStudents.length === 0 ? `
+            <p class="px-4 py-3 text-xs text-amber-800 bg-amber-50 border-b border-amber-100" role="status">
+              Ranking pending: no students have qualifying graded results for this class and academic year.
+            </p>
+          ` : ''}
 
-          <div class="overflow-x-auto custom-scrollbar">
-            <table class="w-full text-left text-xs text-slate-700">
+          <div class="w-full min-w-0 overflow-x-auto custom-scrollbar" id="ranking-table-scroll">
+            <table class="w-max min-w-full text-left text-xs text-slate-700">
               <thead class="bg-blue-900 text-white font-semibold border-b border-blue-950">
                 <tr>
-                  <th class="py-3 px-4 w-20 text-center whitespace-nowrap">${I18n.t('results.position')}</th>
-                  <th class="py-3 px-4 whitespace-nowrap">${I18n.t('students.studentId')}</th>
-                  <th class="py-3 px-4 whitespace-nowrap">${I18n.t('students.fullName')}</th>
-                  <th class="py-3 px-4 whitespace-nowrap">${I18n.t('students.classLabel', 'Class')}</th>
-                  <th class="py-3 px-4 text-right whitespace-nowrap">${I18n.t('results.midtermTotal')}</th>
-                  <th class="py-3 px-4 text-right whitespace-nowrap">${I18n.t('results.finalTotal')}</th>
-                  <th class="py-3 px-4 text-right whitespace-nowrap">${I18n.t('results.combinedTotal')}</th>
-                  <th class="py-3 px-4 text-right whitespace-nowrap">${I18n.t('common.actions')}</th>
+                  <th class="py-3 px-4 min-w-20 text-center whitespace-nowrap">${I18n.t('results.position')}</th>
+                  <th class="py-3 px-4 min-w-32 whitespace-nowrap">${I18n.t('students.studentId')}</th>
+                  <th class="py-3 px-4 min-w-48 whitespace-nowrap">${I18n.t('students.fullName')}</th>
+                  <th class="py-3 px-4 min-w-28 whitespace-nowrap">${I18n.t('students.classLabel', 'Class')}</th>
+                  <th class="py-3 px-4 min-w-32 text-right whitespace-nowrap">${I18n.t('results.midtermTotal')}</th>
+                  <th class="py-3 px-4 min-w-32 text-right whitespace-nowrap">${I18n.t('results.finalTotal')}</th>
+                  <th class="py-3 px-4 min-w-36 text-right whitespace-nowrap">${I18n.t('results.combinedTotal')}</th>
+                  <th class="py-3 px-4 min-w-36 text-right whitespace-nowrap">${I18n.t('common.actions')}</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-slate-100">
@@ -182,9 +188,9 @@ export const ResultsView = {
                           </span>
                         ` : '<span class="text-slate-400">—</span>'}
                       </td>
-                      <td class="py-3 px-4 font-mono font-medium text-blue-700 whitespace-nowrap">${row.studentId}</td>
-                      <td class="py-3 px-4 font-semibold text-slate-900 whitespace-nowrap">${row.studentName}</td>
-                      <td class="py-3 px-4 text-slate-700 whitespace-nowrap">${currentClass ? currentClass.name : '—'}</td>
+                      <td class="py-3 px-4 font-mono font-medium text-blue-700 whitespace-nowrap">${escapeHtml(row.admissionNumber || '—')}</td>
+                      <td class="py-3 px-4 font-semibold text-slate-900 whitespace-nowrap">${escapeHtml(row.studentName)}</td>
+                      <td class="py-3 px-4 text-slate-700 whitespace-nowrap">${escapeHtml(currentClass ? currentClass.name : '—')}</td>
                       <td class="py-3 px-4 text-right tabular-nums text-slate-700 whitespace-nowrap">
                         ${row.midtermTotal !== null ? row.midtermTotal : '<span class="text-slate-400">—</span>'}
                       </td>
@@ -195,7 +201,7 @@ export const ResultsView = {
                         ${row.hasScores ? row.combinedTotal : '<span class="text-slate-400 font-normal">—</span>'}
                       </td>
                       <td class="py-3 px-4 text-right whitespace-nowrap">
-                        <button class="view-scorecard-btn text-blue-600 hover:text-blue-800 hover:underline font-semibold" data-id="${row.studentId}">
+                        <button class="view-scorecard-btn text-blue-600 hover:text-blue-800 hover:underline font-semibold" data-id="${escapeHtml(row.studentId)}">
                           ${I18n.t('results.scorecard')}
                         </button>
                       </td>
@@ -212,6 +218,98 @@ export const ResultsView = {
             </table>
           </div>
         </div>
+
+        <!-- Other Examinations Dedicated Breakdown -->
+        <div class="w-full min-w-0 bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+          <div class="flex flex-wrap items-center justify-between gap-2 p-3.5 bg-slate-50/80 border-b border-slate-200 text-xs">
+            <div>
+              <span class="font-bold text-slate-900 uppercase tracking-wider">Other Examinations Breakdown</span>
+              <span class="text-slate-500 ml-2">(${rankingData.otherExamsSummary ? rankingData.otherExamsSummary.length : 0} custom assessment sessions · Evaluated separately from Midterm/Final rankings)</span>
+            </div>
+            ${rankingData.otherExamsSummary && rankingData.otherExamsSummary.length > 0 ? `
+              <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
+                ${rankingData.otherExamsSummary.length} Session${rankingData.otherExamsSummary.length > 1 ? 's' : ''}
+              </span>
+            ` : ''}
+          </div>
+
+          ${rankingData.otherExamsSummary && rankingData.otherExamsSummary.length > 0 ? `
+            <div class="p-4 space-y-4">
+              ${rankingData.otherExamsSummary.map(ex => {
+                const sub = (Data.getSubjectsByClass(selectedClassId) || []).find(s => s.id === ex.subjectId);
+                const subName = ex.subjectName || (sub ? sub.name : 'Subject');
+                const max = ex.maxMarks || (sub ? sub.maxMarks : 100);
+
+                const examRows = results.map(st => {
+                  const raw = ex.marks && ex.marks[st.studentId] && ex.subjectId
+                    ? ex.marks[st.studentId][ex.subjectId]
+                    : null;
+                  const hasMark = raw !== undefined && raw !== null && raw !== '';
+                  const score = hasMark ? Number(raw) : null;
+                  const pct = hasMark && max > 0 ? (score / max) * 100 : null;
+                  return {
+                    studentId: st.studentId,
+                    admissionNumber: st.admissionNumber,
+                    studentName: st.studentName,
+                    score,
+                    percentage: pct !== null ? `${pct.toFixed(1)}%` : '—'
+                  };
+                });
+
+                const gradedCount = examRows.filter(r => r.score !== null).length;
+
+                return `
+                  <div class="border border-slate-200 rounded-lg overflow-hidden">
+                    <div class="p-3 bg-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div class="flex items-center gap-2">
+                        <span class="font-bold text-slate-900">${escapeHtml(ex.examName)}</span>
+                        <span class="text-slate-400">·</span>
+                        <span class="font-semibold text-blue-700">${escapeHtml(subName)}</span>
+                        <span class="text-slate-400">·</span>
+                        <span class="text-slate-500">Max Marks: <strong>${max}</strong></span>
+                      </div>
+                      <span class="text-slate-500 font-medium">${gradedCount} / ${results.length} students graded</span>
+                    </div>
+                    <div class="overflow-x-auto custom-scrollbar">
+                      <table class="w-full text-left text-xs text-slate-700">
+                        <thead class="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200">
+                          <tr>
+                            <th class="py-2.5 px-3 min-w-28">Student ID</th>
+                            <th class="py-2.5 px-3 min-w-44">Full Name</th>
+                            <th class="py-2.5 px-3">Subject</th>
+                            <th class="py-2.5 px-3 text-right">Max Marks</th>
+                            <th class="py-2.5 px-3 text-right">Obtained Marks</th>
+                            <th class="py-2.5 px-3 text-right">Percentage</th>
+                          </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100">
+                          ${examRows.map(r => `
+                            <tr class="hover:bg-slate-50">
+                              <td class="py-2 px-3 font-mono text-blue-700">${escapeHtml(r.admissionNumber || '—')}</td>
+                              <td class="py-2 px-3 font-medium text-slate-900">${escapeHtml(r.studentName)}</td>
+                              <td class="py-2 px-3 text-slate-600">${escapeHtml(subName)}</td>
+                              <td class="py-2 px-3 text-right tabular-nums text-slate-500">${max}</td>
+                              <td class="py-2 px-3 text-right tabular-nums font-semibold ${r.score !== null ? 'text-blue-900' : 'text-slate-400'}">
+                                ${r.score !== null ? r.score : '—'}
+                              </td>
+                              <td class="py-2 px-3 text-right tabular-nums font-semibold ${r.score !== null ? 'text-emerald-700' : 'text-slate-400'}">
+                                ${r.percentage}
+                              </td>
+                            </tr>
+                          `).join('')}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          ` : `
+            <div class="p-6 text-center text-xs text-slate-400">
+              No Other Examinations recorded for <strong>${escapeHtml(currentClass ? currentClass.name : 'this class')}</strong> in <strong>${escapeHtml(selectedYear)}</strong>.
+            </div>
+          `}
+        </div>
       </div>
     `;
 
@@ -227,18 +325,10 @@ export const ResultsView = {
       });
     }
 
-    const yearInput = container.querySelector('#rank-year-input');
-    if (yearInput) {
-      yearInput.addEventListener('change', (e) => {
+    const yearSelect = container.querySelector('#rank-year-select') || container.querySelector('#rank-year-input');
+    if (yearSelect) {
+      yearSelect.addEventListener('change', (e) => {
         selectedYear = e.target.value;
-        this.render(container);
-      });
-    }
-
-    const termSelect = container.querySelector('#rank-term-select');
-    if (termSelect) {
-      termSelect.addEventListener('change', (e) => {
-        selectedTerm = e.target.value;
         this.render(container);
       });
     }
@@ -264,12 +354,63 @@ export const ResultsView = {
     const settings = Data.getSettings();
     const cls = Data.getClassById(student.classId);
     const subjects = Data.getSubjectsByClass(student.classId);
-    const exams = Data.getExaminations({ classId: student.classId, academicYear: selectedYear, term: selectedTerm });
-    const midterm = exams.find(e => e.examType === 'Midterm');
-    const finalExam = exams.find(e => e.examType === 'Final');
+    const exams = Data.getExaminations({ classId: student.classId, academicYear: selectedYear });
+    const midtermExams = exams.filter(e => (e.examType || '').trim().toLowerCase() === 'midterm');
+    const finalExams = exams.filter(e => (e.examType || '').trim().toLowerCase() === 'final');
+    const otherExams = exams.filter(e => (e.examType || '').trim().toLowerCase() === 'other');
 
-    const midMarks = midterm && midterm.marks ? midterm.marks[student.id] : null;
-    const finMarks = finalExam && finalExam.marks ? finalExam.marks[student.id] : null;
+    const getSubjectScore = (examList, subjectId) => {
+      const ex = examList.find(e => e.subjectId === subjectId)
+        || examList.find(e => !e.subjectId && e.marks && e.marks[student.id] && e.marks[student.id][subjectId] !== undefined);
+      if (!ex || !ex.marks || !ex.marks[student.id]) return null;
+      const val = ex.marks[student.id][subjectId];
+      return val !== undefined && val !== null && val !== '' ? Number(val) : null;
+    };
+
+    let midTotalSum = 0;
+    let midFound = false;
+    let finTotalSum = 0;
+    let finFound = false;
+
+    const subjectRowsHtml = subjects.map(sub => {
+      const mScore = getSubjectScore(midtermExams, sub.id);
+      const fScore = getSubjectScore(finalExams, sub.id);
+      if (mScore !== null) {
+        midTotalSum += mScore;
+        midFound = true;
+      }
+      if (fScore !== null) {
+        finTotalSum += fScore;
+        finFound = true;
+      }
+      return `
+        <tr>
+          <td class="py-2 px-3 font-medium text-slate-800">${escapeHtml(sub.name)}</td>
+          <td class="py-2 px-3 text-right tabular-nums text-slate-500">${sub.maxMarks}</td>
+          <td class="py-2 px-3 text-right tabular-nums font-semibold text-slate-900">${mScore !== null ? mScore : '—'}</td>
+          <td class="py-2 px-3 text-right tabular-nums font-semibold text-slate-900">${fScore !== null ? fScore : '—'}</td>
+        </tr>
+      `;
+    }).join('');
+
+    const otherRows = otherExams
+      .map(ex => {
+        const sub = subjects.find(s => s.id === ex.subjectId);
+        const subId = ex.subjectId || (sub ? sub.id : null);
+        const raw = subId && ex.marks && ex.marks[student.id] ? ex.marks[student.id][subId] : null;
+        if (raw === undefined || raw === null || raw === '') return null;
+        const maxMarks = ex.maxMarks || (sub ? sub.maxMarks : 100);
+        const score = Number(raw);
+        const pct = maxMarks > 0 ? (score / maxMarks) * 100 : 0;
+        return {
+          examName: ex.examName || 'Other Examination',
+          subjectName: ex.subjectName || (sub ? sub.name : 'Subject'),
+          maxMarks: maxMarks,
+          score: score,
+          percentage: `${pct.toFixed(1)}%`,
+        };
+      })
+      .filter(Boolean);
 
     const content = `
       <div class="space-y-5 printable-area bg-white p-1">
@@ -279,22 +420,22 @@ export const ResultsView = {
             ${Components.getLogoHtml('w-14 h-14')}
             <div>
               <span class="text-[10px] font-bold uppercase tracking-wider text-amber-600 block">AL-IMAAMA</span>
-              <h3 class="text-sm font-black text-blue-900 tracking-tight">${settings.institutionName || 'MADARASATUL AL-IMAAM'}</h3>
-              <p class="text-[11px] text-slate-500">${settings.address || 'Hargeisa, Somaliland'} · ${settings.contactPhone || '063-4129440'}</p>
+              <h3 class="text-sm font-black text-blue-900 tracking-tight">${escapeHtml(settings.institutionName || 'MADARASATUL AL-IMAAM')}</h3>
+              <p class="text-[11px] text-slate-500">${escapeHtml(settings.address || 'Hargeisa, Somaliland')} · ${escapeHtml(settings.contactPhone || '063-4129440')}</p>
             </div>
           </div>
           <div class="text-right">
             <span class="px-2 py-0.5 text-[10px] font-bold bg-blue-900 text-amber-300 border border-amber-400/50 rounded">
               OFFICIAL SCORECARD
             </span>
-            <p class="text-[11px] text-slate-500 mt-1">${selectedYear} · ${selectedTerm}</p>
+            <p class="text-[11px] text-slate-500 mt-1">${escapeHtml(selectedYear)}</p>
           </div>
         </div>
 
         <div class="flex items-center justify-between p-3.5 bg-slate-50 rounded-xl border border-slate-200">
           <div>
-            <h3 class="text-sm font-bold text-slate-900">${student.fullName}</h3>
-            <p class="text-xs text-slate-500 font-mono">ID: ${student.id} · ${cls ? cls.name : ''}</p>
+            <h3 class="text-sm font-bold text-slate-900">${escapeHtml(student.fullName)}</h3>
+            <p class="text-xs text-slate-500 font-mono">ID: ${escapeHtml(student.admissionNumber || '—')} · ${escapeHtml(cls ? cls.name : '')}</p>
           </div>
           <span class="px-2.5 py-1 text-xs font-semibold bg-white text-slate-700 border border-slate-200 rounded-md">
             ${I18n.t('results.individualScorecard', 'Individual Scorecard')}
@@ -312,35 +453,49 @@ export const ResultsView = {
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-100">
-              ${subjects.map(sub => {
-                const mScore = midMarks && midMarks[sub.id] !== undefined && midMarks[sub.id] !== null ? midMarks[sub.id] : '—';
-                const fScore = finMarks && finMarks[sub.id] !== undefined && finMarks[sub.id] !== null ? finMarks[sub.id] : '—';
-                return `
-                  <tr>
-                    <td class="py-2 px-3 font-medium text-slate-800">${sub.name}</td>
-                    <td class="py-2 px-3 text-right tabular-nums text-slate-500">${sub.maxMarks}</td>
-                    <td class="py-2 px-3 text-right tabular-nums font-semibold text-slate-900">${mScore}</td>
-                    <td class="py-2 px-3 text-right tabular-nums font-semibold text-slate-900">${fScore}</td>
-                  </tr>
-                `;
-              }).join('')}
-              <tr class="bg-blue-50/30">
-                <td class="py-2 px-3 font-medium text-blue-900">Optional Activity</td>
-                <td class="py-2 px-3 text-right tabular-nums text-slate-500">20</td>
-                <td class="py-2 px-3 text-right tabular-nums font-semibold text-blue-900">${midMarks && midMarks.activity !== null && midMarks.activity !== undefined ? midMarks.activity : '—'}</td>
-                <td class="py-2 px-3 text-right tabular-nums font-semibold text-blue-900">${finMarks && finMarks.activity !== null && finMarks.activity !== undefined ? finMarks.activity : '—'}</td>
-              </tr>
+              ${subjectRowsHtml}
             </tbody>
             <tfoot class="bg-slate-100 font-bold border-t border-slate-200">
               <tr>
                 <td class="py-2.5 px-3 text-slate-800">Total Marks:</td>
                 <td class="py-2.5 px-3 text-right text-slate-500">—</td>
-                <td class="py-2.5 px-3 text-right tabular-nums text-blue-600 font-bold">${midMarks ? midMarks.total : '—'}</td>
-                <td class="py-2.5 px-3 text-right tabular-nums text-blue-600 font-bold">${finMarks ? finMarks.total : '—'}</td>
+                <td class="py-2.5 px-3 text-right tabular-nums text-blue-600 font-bold">${midFound ? Math.round(midTotalSum * 100) / 100 : '—'}</td>
+                <td class="py-2.5 px-3 text-right tabular-nums text-blue-600 font-bold">${finFound ? Math.round(finTotalSum * 100) / 100 : '—'}</td>
               </tr>
             </tfoot>
           </table>
         </div>
+
+        ${otherRows.length > 0 ? `
+          <div class="border border-slate-200 rounded-lg overflow-hidden text-xs">
+            <div class="bg-blue-950 text-white px-3 py-2 font-semibold text-[11px] uppercase tracking-wider flex items-center justify-between">
+              <span>Other Examinations</span>
+              <span class="text-blue-300 font-normal text-[10px] normal-case">Independent Assessments</span>
+            </div>
+            <table class="w-full text-left">
+              <thead class="bg-slate-100 text-slate-800 font-semibold border-b border-slate-200">
+                <tr>
+                  <th class="py-2 px-3">Examination Name</th>
+                  <th class="py-2 px-3">Subject</th>
+                  <th class="py-2 px-3 text-right">Max Marks</th>
+                  <th class="py-2 px-3 text-right">Obtained Marks</th>
+                  <th class="py-2 px-3 text-right">Percentage</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100">
+                ${otherRows.map(r => `
+                  <tr>
+                    <td class="py-2 px-3 font-semibold text-slate-900">${escapeHtml(r.examName)}</td>
+                    <td class="py-2 px-3 text-slate-700">${escapeHtml(r.subjectName)}</td>
+                    <td class="py-2 px-3 text-right tabular-nums text-slate-500">${r.maxMarks}</td>
+                    <td class="py-2 px-3 text-right tabular-nums font-bold text-blue-700">${r.score}</td>
+                    <td class="py-2 px-3 text-right tabular-nums font-semibold text-emerald-700">${r.percentage}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        ` : ''}
 
         ${canPrint ? `
           <div class="flex items-center justify-end gap-2 pt-2 no-print">
@@ -368,7 +523,7 @@ export const ResultsView = {
     const headers = ['Position', 'Student ID', 'Student Name', 'Class', 'Midterm Total', 'Final Total', 'Combined Total'];
     const rows = results.map(r => [
       r.hasScores && r.position ? r.position : '—',
-      r.studentId,
+      r.admissionNumber || '—',
       r.studentName,
       className,
       r.midtermTotal !== null ? r.midtermTotal : '—',
@@ -377,7 +532,7 @@ export const ResultsView = {
     ]);
 
     Components.exportToExcel(
-      `AL_IMAAMA_Class_Ranking_${selectedYear}_${selectedTerm}.xlsx`,
+      `AL_IMAAMA_Class_Ranking_${selectedYear}.xlsx`,
       'Class Ranking',
       headers,
       rows,
@@ -386,7 +541,7 @@ export const ResultsView = {
         institutionName: 'MADARASATUL AL-IMAAM',
         systemName: 'AL-IMAAMA',
         reportTitle: `Class Ranking — ${className}`,
-        academicPeriod: `${selectedYear} (${selectedTerm})`,
+        academicPeriod: `${selectedYear}`,
         generatedDate: new Date().toLocaleDateString()
       }
     );

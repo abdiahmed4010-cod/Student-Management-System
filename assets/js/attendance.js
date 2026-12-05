@@ -10,13 +10,14 @@
 import { Data } from './data.js';
 import { Auth } from './auth.js';
 import { Permissions } from './permissions.js';
-import { Components } from './components.js';
+import { Components, escapeHtml } from './components.js';
 import { I18n } from './i18n.js';
 
 let selectedClassId = '';
 let selectedDate = new Date().toISOString().split('T')[0];
 let activeViewMode = 'take'; // 'take' or 'history'
 let statusMap = {}; // { [studentId]: 'Present' | 'Absent' }
+let excuseReasonsMap = {}; // { [studentId]: string }
 
 export const AttendanceView = {
   selectClass(classId) {
@@ -91,8 +92,8 @@ export const AttendanceView = {
               <label class="block text-[11px] font-semibold text-slate-500 mb-1">${I18n.t('attendance.selectClass', 'Select Class:')}</label>
               <select id="attendance-class-select" class="py-2 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-semibold text-slate-800">
                 ${availableClasses.length > 0 ? availableClasses.map(c => `
-                  <option value="${c.id}" ${selectedClassId === c.id ? 'selected' : ''}>
-                    ${c.name} (${classStudents.length} ${I18n.t('nav.students', 'students')})
+                  <option value="${escapeHtml(c.id)}" ${selectedClassId === c.id ? 'selected' : ''}>
+                    ${escapeHtml(c.name)} (${classStudents.length} ${I18n.t('nav.students', 'students')})
                   </option>
                 `).join('') : '<option value="">No Assigned Classes</option>'}
               </select>
@@ -103,7 +104,7 @@ export const AttendanceView = {
               <input 
                 type="date" 
                 id="attendance-date-input" 
-                value="${selectedDate}" 
+                value="${escapeHtml(selectedDate)}" 
                 class="py-2 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-medium text-slate-800"
               />
             </div>
@@ -126,7 +127,7 @@ export const AttendanceView = {
           <div class="p-3 bg-blue-50 border border-blue-200 rounded-xl flex items-center justify-between text-xs text-blue-900">
             <div class="flex items-center gap-2">
               ${Components.icon('info', 'w-4 h-4 text-blue-600')}
-              <span>${I18n.t('attendance.alreadyTakenNotice', 'Attendance has already been recorded for this class and date.')} (<strong>${currentClass ? currentClass.name : ''}</strong> on <strong>${selectedDate}</strong>).</span>
+              <span>${I18n.t('attendance.alreadyTakenNotice', 'Attendance has already been recorded for this class and date.')} (<strong>${escapeHtml(currentClass ? currentClass.name : '')}</strong> on <strong>${escapeHtml(selectedDate)}</strong>).</span>
             </div>
           </div>
         ` : ''}
@@ -183,23 +184,23 @@ export const AttendanceView = {
                 return `
                   <tr class="hover:bg-slate-50/80 transition-colors">
                     <td class="py-3 px-4 text-slate-400 tabular-nums">${idx + 1}</td>
-                    <td class="py-3 px-4 font-mono font-medium text-blue-600">${student.id}</td>
-                    <td class="py-3 px-4 font-semibold text-slate-900">${student.fullName}</td>
-                    <td class="py-3 px-4">${student.gender}</td>
+                    <td class="py-3 px-4 font-mono font-medium text-blue-600">${escapeHtml(student.admissionNumber || student.id)}</td>
+                    <td class="py-3 px-4 font-semibold text-slate-900">${escapeHtml(student.fullName)}</td>
+                    <td class="py-3 px-4">${escapeHtml(student.gender)}</td>
                     <td class="py-3 px-4 text-center">
                       <!-- Two buttons ONLY for Teachers: Present / Absent -->
                       <div class="inline-flex p-1 bg-slate-100 rounded-lg gap-1">
                         <button 
                           type="button"
                           class="toggle-present-btn px-3 py-1.5 rounded-md text-xs font-semibold transition-all ${currentStatus === 'Present' ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'}"
-                          data-student-id="${student.id}"
+                          data-student-id="${escapeHtml(student.id)}"
                         >
                           ${I18n.t('attendance.present', 'Present')}
                         </button>
                         <button 
                           type="button"
                           class="toggle-absent-btn px-3 py-1.5 rounded-md text-xs font-semibold transition-all ${currentStatus === 'Absent' ? 'bg-rose-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'}"
-                          data-student-id="${student.id}"
+                          data-student-id="${escapeHtml(student.id)}"
                         >
                           ${I18n.t('attendance.absent', 'Absent')}
                         </button>
@@ -208,7 +209,7 @@ export const AttendanceView = {
                     ${isAdmin ? `
                       <td class="py-3 px-4 text-right">
                         ${currentStatus === 'Absent' ? `
-                          <button class="mark-excused-btn px-2.5 py-1 text-[11px] font-semibold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-md transition-colors" data-student-id="${student.id}">
+                          <button class="mark-excused-btn px-2.5 py-1 text-[11px] font-semibold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-md transition-colors" data-student-id="${escapeHtml(student.id)}">
                             ${I18n.t('attendance.authorizeExcuse', 'Authorize Excuse')}
                           </button>
                         ` : currentStatus === 'Excused' ? `
@@ -238,7 +239,7 @@ export const AttendanceView = {
       <div class="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
         <div class="p-4 border-b border-slate-200 bg-slate-50/50 flex items-center justify-between text-xs">
           <span class="font-semibold text-slate-800">
-            ${I18n.t('attendance.log', 'Attendance Log')}: <strong>${currentClass ? currentClass.name : 'Selected Class'}</strong> · <strong>${date}</strong>
+            ${I18n.t('attendance.log', 'Attendance Log')}: <strong>${escapeHtml(currentClass ? currentClass.name : 'Selected Class')}</strong> · <strong>${escapeHtml(date)}</strong>
           </span>
           <span class="text-slate-500">${records.length} records</span>
         </div>
@@ -259,8 +260,8 @@ export const AttendanceView = {
                 const s = students.find(st => st.id === rec.studentId);
                 return `
                   <tr class="hover:bg-slate-50">
-                    <td class="py-3 px-4 font-mono font-medium text-blue-600">${rec.studentId}</td>
-                    <td class="py-3 px-4 font-semibold text-slate-900">${s ? s.fullName : 'Student'}</td>
+                    <td class="py-3 px-4 font-mono font-medium text-blue-600">${escapeHtml(s ? (s.admissionNumber || s.id) : rec.studentId)}</td>
+                    <td class="py-3 px-4 font-semibold text-slate-900">${escapeHtml(s ? s.fullName : 'Student')}</td>
                     <td class="py-3 px-4">
                       <span class="inline-block px-2.5 py-0.5 rounded text-[11px] font-semibold ${
                         rec.status === 'Present' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' :
@@ -270,12 +271,12 @@ export const AttendanceView = {
                         ${I18n.t(`attendance.${rec.status.toLowerCase()}`, rec.status)}
                       </span>
                     </td>
-                    <td class="py-3 px-4 text-slate-500">${rec.excusedReason || '—'}</td>
+                    <td class="py-3 px-4 text-slate-500">${escapeHtml(rec.excusedReason || '—')}</td>
                     <td class="py-3 px-4 tabular-nums text-slate-400">${new Date(rec.recordedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</td>
                     ${isAdmin ? `
                       <td class="py-3 px-4 text-right">
                         ${rec.status === 'Absent' ? `
-                          <button class="history-excuse-btn text-amber-600 hover:text-amber-700 font-semibold" data-id="${rec.id}" data-name="${s ? s.fullName : ''}">
+                          <button class="history-excuse-btn text-amber-600 hover:text-amber-700 font-semibold" data-id="${escapeHtml(rec.id)}" data-name="${escapeHtml(s ? s.fullName : '')}">
                             ${I18n.t('attendance.authorizeExcuse', 'Mark Excused')}
                           </button>
                         ` : ''}
@@ -357,12 +358,15 @@ export const AttendanceView = {
 
     const saveBtn = container.querySelector('#save-attendance-btn');
     if (saveBtn) {
-      saveBtn.addEventListener('click', () => {
+      saveBtn.addEventListener('click', async () => {
         const user = Auth.getCurrentUser();
         const teacherId = user.teacherId || '';
 
-        const res = Data.saveAttendanceBatch(selectedClassId, selectedDate, teacherId, statusMap);
-        if (res.success) {
+        saveBtn.disabled = true;
+        saveBtn.innerHTML = `${Components.icon('refresh-cw', 'w-4 h-4 animate-spin')} Saving…`;
+
+        const res = await Data.saveAttendanceBatch(selectedClassId, selectedDate, teacherId, statusMap, excuseReasonsMap);
+        if (res && res.success) {
           Components.showToast(
             res.wasUpdate 
               ? `Attendance session for ${selectedDate} updated.` 
@@ -370,6 +374,10 @@ export const AttendanceView = {
             'success'
           );
           this.render(container);
+        } else {
+          Components.showToast((res && res.reason) || 'Failed to save attendance.', 'error');
+          saveBtn.disabled = false;
+          saveBtn.innerHTML = `${Components.icon('check-circle', 'w-4 h-4')} Save Attendance`;
         }
       });
     }
@@ -395,7 +403,7 @@ export const AttendanceView = {
     const content = `
       <form id="excuse-form" class="space-y-4 text-xs">
         <p class="text-slate-600">
-          Enter official justification for excusing <strong>${student.fullName}</strong> on <strong>${selectedDate}</strong>:
+          Enter official justification for excusing <strong>${escapeHtml(student.fullName)}</strong> on <strong>${escapeHtml(selectedDate)}</strong>:
         </p>
         <div>
           <label class="block font-semibold text-slate-700 mb-1">${I18n.t('attendance.excuseReason', 'Excuse Reason')} <span class="text-rose-500">*</span></label>
@@ -418,14 +426,15 @@ export const AttendanceView = {
 
     document.getElementById('cancel-excuse-btn').addEventListener('click', () => Components.closeModal());
 
-    document.getElementById('excuse-form').addEventListener('submit', (e) => {
+    document.getElementById('excuse-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       const reason = new FormData(e.target).get('reason');
 
       if (fromHistory && recordId) {
-        Data.updateAttendanceRecord(recordId, 'Excused', reason);
+        await Data.updateAttendanceRecord(recordId, 'Excused', reason);
       } else {
         statusMap[student.id] = 'Excused';
+        excuseReasonsMap[student.id] = reason;
       }
 
       Components.closeModal();

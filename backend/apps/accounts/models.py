@@ -24,6 +24,7 @@ from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import models
+from django.utils import timezone
 
 VALID_ROLES = {"ADMIN", "TEACHER"}
 VALID_STATUSES = {"Active", "Deactivated"}
@@ -166,6 +167,10 @@ class CustomUserManager(BaseUserManager):
             **extra_fields,
         )
 
+    def get_by_natural_key(self, username):
+        clean_username = username.strip().lower() if isinstance(username, str) else username
+        return self.get(**{f"{self.model.USERNAME_FIELD}__iexact": clean_username})
+
 
 class User(AbstractBaseUser):
     """
@@ -194,12 +199,12 @@ class User(AbstractBaseUser):
         default="TEACHER",
         db_index=True,
     )
-    teacher = models.ForeignKey(
+    teacher = models.OneToOneField(
         "academics.Teacher",
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
-        related_name="user_accounts",
+        related_name="user_account",
         db_column="teacher_id",
     )
     status = models.CharField(
@@ -247,6 +252,10 @@ class User(AbstractBaseUser):
             raise ValidationError(
                 {"is_active": "A deactivated user cannot have is_active=True."}
             )
+        if self.teacher_id and self.role != "TEACHER":
+            raise ValidationError(
+                {"role": "Only TEACHER accounts can be linked to a Teacher profile."}
+            )
 
     def save(self, *args, **kwargs):
         if self.email:
@@ -274,8 +283,12 @@ class User(AbstractBaseUser):
         if not getattr(self, "is_authenticated", True):
             return False
 
-        # Step 2: Account status check (inactive or deactivated users always denied)
+        # Step 2: Account status and role validity check (fail closed)
         if not self.is_active or self.status != "Active":
+            return False
+        if self.role not in VALID_ROLES:
+            return False
+        if self.is_superuser and self.role != "ADMIN":
             return False
 
         # Step 3: Format & full identifier validation (before any superuser grant)
@@ -363,6 +376,10 @@ class User(AbstractBaseUser):
         if not getattr(self, "is_authenticated", True):
             return False
         if not self.is_active or self.status != "Active":
+            return False
+        if self.role not in VALID_ROLES:
+            return False
+        if self.is_superuser and self.role != "ADMIN":
             return False
 
         if not app_label or not isinstance(app_label, str) or not app_label.strip():
@@ -539,4 +556,87 @@ class UserPermission(models.Model):
 
     def __str__(self):
         return f"{self.user.email} -> {self.module}"
+
+
+class PasswordResetOutbox(models.Model):
+    """
+    Database-backed outbox for asynchronous password reset email delivery (DEP-15).
+
+    Separates SMTP network I/O from the HTTP password-reset request to prevent
+    timing side-channels and SMTP-latency account enumeration.
+
+    Security Design:
+    - Stores ONLY minimal delivery scheduling metadata (user FK, status, retry counters).
+    - NEVER stores raw or encrypted reset tokens or reset URLs in database columns;
+      tokens are generated just-in-time in memory by the outbox worker right before dispatch.
+    - Bounded retries (`max_attempts`) with exponential backoff (`next_attempt_at`).
+    - Failed delivery never mutates `user.password`, preserving any previously issued valid token.
+    """
+
+    STATUS_PENDING = "pending"
+    STATUS_PROCESSING = "processing"
+    STATUS_SENT = "sent"
+    STATUS_FAILED = "failed"
+    STATUS_EXPIRED = "expired"
+
+    STATUS_CHOICES = [
+        (STATUS_PENDING, "Pending"),
+        (STATUS_PROCESSING, "Processing"),
+        (STATUS_SENT, "Sent"),
+        (STATUS_FAILED, "Failed"),
+        (STATUS_EXPIRED, "Expired"),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="password_reset_outbox_entries",
+        db_column="user_id",
+    )
+    status = models.CharField(
+        max_length=20,
+        choices=STATUS_CHOICES,
+        default=STATUS_PENDING,
+        db_index=True,
+    )
+    attempts = models.PositiveSmallIntegerField(default=0)
+    max_attempts = models.PositiveSmallIntegerField(default=3)
+    next_attempt_at = models.DateTimeField(default=timezone.now, db_index=True)
+    expires_at = models.DateTimeField(db_index=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+    last_error_code = models.CharField(max_length=100, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "studently_password_reset_outbox"
+        ordering = ["next_attempt_at", "created_at"]
+        indexes = [
+            models.Index(
+                fields=["status", "next_attempt_at"],
+                name="idx_pwreset_outbox_due",
+            ),
+            models.Index(
+                fields=["user", "status", "expires_at"],
+                name="idx_pwreset_outbox_user_active",
+            ),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(
+                    status__in=[
+                        "pending",
+                        "processing",
+                        "sent",
+                        "failed",
+                        "expired",
+                    ]
+                ),
+                name="chk_pwreset_outbox_status",
+            ),
+        ]
+
+    def __str__(self):
+        return f"PasswordResetOutbox(id={self.id}, status={self.status}, attempts={self.attempts})"
 

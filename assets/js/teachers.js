@@ -4,7 +4,7 @@
  */
 
 import { Data } from './data.js';
-import { Components } from './components.js';
+import { Components, escapeHtml, trustedHtml } from './components.js';
 
 export const TeachersView = {
   render(container) {
@@ -48,15 +48,15 @@ export const TeachersView = {
 
                   return `
                     <tr class="hover:bg-slate-50/80 transition-colors">
-                      <td class="py-3 px-4 font-mono font-medium text-blue-600">${t.id}</td>
-                      <td class="py-3 px-4 font-semibold text-slate-900">${t.fullName}</td>
-                      <td class="py-3 px-4 text-slate-600">${t.email}</td>
-                      <td class="py-3 px-4 font-mono text-slate-600">${t.phone}</td>
+                      <td class="py-3 px-4 font-mono font-medium text-blue-600">${escapeHtml(t.teacherCode || t.id)}</td>
+                      <td class="py-3 px-4 font-semibold text-slate-900">${escapeHtml(t.fullName)}</td>
+                      <td class="py-3 px-4 text-slate-600">${escapeHtml(t.email)}</td>
+                      <td class="py-3 px-4 font-mono text-slate-600">${escapeHtml(t.phone)}</td>
                       <td class="py-3 px-4">
                         <div class="flex flex-wrap gap-1">
                           ${assignedClasses.length > 0 ? assignedClasses.map(c => `
                             <span class="px-2 py-0.5 rounded text-[10px] font-medium bg-blue-50 text-blue-700 border border-blue-100">
-                              ${c.name}
+                              ${escapeHtml(c.name)}
                             </span>
                           `).join('') : '<span class="text-slate-400">None</span>'}
                         </div>
@@ -65,25 +65,25 @@ export const TeachersView = {
                         <div class="flex flex-wrap gap-1">
                           ${assignedSubs.length > 0 ? assignedSubs.slice(0, 2).map(s => `
                             <span class="px-2 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-700">
-                              ${s.name}
+                              ${escapeHtml(s.name)}
                             </span>
                           `).join('') + (assignedSubs.length > 2 ? `<span class="text-[10px] text-slate-400 font-medium">+${assignedSubs.length - 2} more</span>` : '') : '<span class="text-slate-400">None</span>'}
                         </div>
                       </td>
                       <td class="py-3 px-4">
                         <span class="inline-block px-2 py-0.5 rounded text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-100">
-                          ${t.accountStatus || 'Active'}
+                          ${escapeHtml(t.accountStatus || 'Active')}
                         </span>
                       </td>
                       <td class="py-3 px-4 text-right whitespace-nowrap">
                         <div class="inline-flex items-center gap-1">
-                          <button class="view-teacher-btn p-1.5 text-slate-400 hover:text-blue-600 hover:bg-slate-50 rounded-md" data-id="${t.id}" title="View Teaching Schedule">
+                          <button class="view-teacher-btn p-1.5 text-slate-400 hover:text-blue-600 hover:bg-slate-50 rounded-md" data-id="${escapeHtml(t.id)}" title="View Teaching Schedule">
                             ${Components.icon('eye', 'w-4 h-4')}
                           </button>
-                          <button class="edit-teacher-btn p-1.5 text-slate-400 hover:text-amber-600 hover:bg-slate-50 rounded-md" data-id="${t.id}" title="Edit Teacher">
+                          <button class="edit-teacher-btn p-1.5 text-slate-400 hover:text-amber-600 hover:bg-slate-50 rounded-md" data-id="${escapeHtml(t.id)}" title="Edit Teacher">
                             ${Components.icon('edit', 'w-4 h-4')}
                           </button>
-                          <button class="delete-teacher-btn p-1.5 text-slate-400 hover:text-rose-600 hover:bg-slate-50 rounded-md" data-id="${t.id}" title="Delete Teacher">
+                          <button class="delete-teacher-btn p-1.5 text-slate-400 hover:text-rose-600 hover:bg-slate-50 rounded-md" data-id="${escapeHtml(t.id)}" title="Delete Teacher">
                             ${Components.icon('trash-2', 'w-4 h-4')}
                           </button>
                         </div>
@@ -127,7 +127,7 @@ export const TeachersView = {
 
         Components.confirmDialog({
           title: `Delete Teacher: ${teacher.fullName}`,
-          message: `Are you sure you want to remove <strong>${teacher.fullName}</strong> (${teacher.id})? This will detach assigned classes and subjects.`,
+          messageHtml: trustedHtml`Are you sure you want to remove <strong>${teacher.fullName}</strong> (${teacher.teacherCode || teacher.id})? This will detach assigned classes and subjects.`,
           confirmText: 'Delete Teacher',
           isDestructive: true,
           onConfirm: async () => {
@@ -168,7 +168,7 @@ export const TeachersView = {
             name="fullName" 
             required 
             placeholder="e.g. Ahmed Jama" 
-            value="${isEdit ? existing.fullName : ''}"
+            value="${isEdit ? escapeHtml(existing.fullName) : ''}"
             class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none"
           />
         </div>
@@ -180,8 +180,8 @@ export const TeachersView = {
               type="email" 
               name="email" 
               required 
-              placeholder="e.g. teacher@alimaama.demo" 
-              value="${isEdit ? existing.email : ''}"
+              placeholder="e.g. teacher@alimaama.edu" 
+              value="${isEdit ? escapeHtml(existing.email) : ''}"
               class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none"
             />
           </div>
@@ -192,7 +192,7 @@ export const TeachersView = {
               name="phone" 
               required 
               placeholder="e.g. +252 63 444 1122" 
-              value="${isEdit ? existing.phone : ''}"
+              value="${isEdit ? escapeHtml(existing.phone) : ''}"
               class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none font-mono"
             />
           </div>
@@ -204,7 +204,7 @@ export const TeachersView = {
             type="text" 
             name="specialization" 
             placeholder="e.g. Quran Memorization, Tajweed, Arabic, Fiqh" 
-            value="${isEdit ? (existing.specialization || '') : ''}"
+            value="${isEdit ? escapeHtml(existing.specialization || '') : ''}"
             class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none"
           />
         </div>
@@ -218,11 +218,11 @@ export const TeachersView = {
                 <input 
                   type="checkbox" 
                   name="assignedClasses" 
-                  value="${c.id}" 
+                  value="${escapeHtml(c.id)}" 
                   ${selectedClasses.includes(c.id) ? 'checked' : ''}
                   class="rounded text-blue-600 focus:ring-blue-500"
                 />
-                <span>${c.name} (${c.academicYear})</span>
+                <span>${escapeHtml(c.name)} (${escapeHtml(c.academicYear)})</span>
               </label>
             `).join('')}
           </div>
@@ -239,11 +239,11 @@ export const TeachersView = {
                   <input 
                     type="checkbox" 
                     name="assignedSubjects" 
-                    value="${s.id}" 
+                    value="${escapeHtml(s.id)}" 
                     ${selectedSubjects.includes(s.id) ? 'checked' : ''}
                     class="rounded text-blue-600 focus:ring-blue-500"
                   />
-                  <span>${s.name} <span class="text-slate-400 text-[10px]">(${cls ? cls.name : ''})</span></span>
+                  <span>${escapeHtml(s.name)} <span class="text-slate-400 text-[10px]">(${cls ? escapeHtml(cls.name) : ''})</span></span>
                 </label>
               `;
             }).join('')}
@@ -330,12 +330,12 @@ export const TeachersView = {
       <div class="space-y-5">
         <div class="flex items-start justify-between bg-slate-50 p-4 rounded-xl border border-slate-200">
           <div>
-            <h3 class="text-base font-bold text-slate-900">${teacher.fullName}</h3>
-            <p class="text-xs text-slate-500 font-mono">ID: ${teacher.id} · ${teacher.email} · ${teacher.phone}</p>
-            <p class="text-xs font-medium text-blue-600 mt-1">${teacher.specialization || 'General Teacher'}</p>
+            <h3 class="text-base font-bold text-slate-900">${escapeHtml(teacher.fullName)}</h3>
+            <p class="text-xs text-slate-500 font-mono">ID: ${escapeHtml(teacher.teacherCode || teacher.id)} · ${escapeHtml(teacher.email)} · ${escapeHtml(teacher.phone)}</p>
+            <p class="text-xs font-medium text-blue-600 mt-1">${escapeHtml(teacher.specialization || 'General Teacher')}</p>
           </div>
           <span class="px-2.5 py-1 text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-md">
-            ${teacher.accountStatus}
+            ${escapeHtml(teacher.accountStatus)}
           </span>
         </div>
 
@@ -373,9 +373,9 @@ export const TeachersView = {
                   const count = students.filter(s => s.classId === c.id).length;
                   return `
                     <tr>
-                      <td class="py-2 px-3 font-semibold text-slate-900">${c.name}</td>
-                      <td class="py-2 px-3 text-slate-500">${c.room || 'Main Hall'}</td>
-                      <td class="py-2 px-3">${classSubs.map(s => s.name).join(', ') || 'All curriculum subjects'}</td>
+                      <td class="py-2 px-3 font-semibold text-slate-900">${escapeHtml(c.name)}</td>
+                      <td class="py-2 px-3 text-slate-500">${escapeHtml(c.room || 'Main Hall')}</td>
+                      <td class="py-2 px-3">${escapeHtml(classSubs.map(s => s.name).join(', ') || 'All curriculum subjects')}</td>
                       <td class="py-2 px-3 text-right tabular-nums font-medium text-slate-700">${count} students</td>
                     </tr>
                   `;

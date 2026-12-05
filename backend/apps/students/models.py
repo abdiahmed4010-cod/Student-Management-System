@@ -12,7 +12,8 @@ import uuid
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import models
+from django.db import models, transaction
+from django.utils import timezone
 
 
 class StudentQuerySet(models.QuerySet):
@@ -102,21 +103,50 @@ class Student(models.Model):
         return f"{self.admission_number} — {self.full_name}"
 
     def clean(self):
-        if not self.admission_number or not re.match(r"^STD-\d+$", self.admission_number):
+        if not self.admission_number or not re.match(
+            r"^STD-(?:\d+|\d{4}-\d{3})$", self.admission_number
+        ):
             raise ValidationError(
-                "Admission number must follow the format 'STD-XXXX'."
+                "Admission number must use a supported legacy or STD-YYYY-NNN format."
             )
 
     @classmethod
-    def generate_next_admission_number(cls):
-        max_num = 1000
-        for adm in cls.objects.values_list("admission_number", flat=True):
-            match = re.match(r"^STD-(\d+)$", adm)
-            if match:
-                num = int(match.group(1))
-                if num > max_num:
-                    max_num = num
-        return f"STD-{max_num + 1}"
+    def generate_next_admission_number(cls, year=None):
+        year = year or timezone.localdate().year
+        prefix = f"STD-{year}-"
+        with transaction.atomic():
+            sequence, _ = StudentAdmissionSequence.objects.get_or_create(
+                year=year, defaults={"next_number": 1}
+            )
+            sequence = StudentAdmissionSequence.objects.select_for_update().get(pk=year)
+            # Account for manually inserted new-format records while leaving legacy IDs alone.
+            existing = cls.objects.filter(admission_number__startswith=prefix).values_list(
+                "admission_number", flat=True
+            )
+            highest = max(
+                (int(value[len(prefix):]) for value in existing
+                 if value[len(prefix):].isdigit()),
+                default=0,
+            )
+            number = max(sequence.next_number, highest + 1)
+            sequence.next_number = number + 1
+            sequence.save(update_fields=["next_number"])
+            return f"{prefix}{number:03d}"
+
+    def save(self, *args, **kwargs):
+        if not self.admission_number:
+            with transaction.atomic():
+                self.admission_number = self.generate_next_admission_number()
+                return super().save(*args, **kwargs)
+        return super().save(*args, **kwargs)
+
+
+class StudentAdmissionSequence(models.Model):
+    year = models.PositiveSmallIntegerField(primary_key=True)
+    next_number = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        db_table = "studently_student_admission_sequences"
 
 
 class PromotionHistory(models.Model):

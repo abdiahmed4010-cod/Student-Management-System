@@ -9,7 +9,7 @@ import { Data } from './data.js';
 import { Auth } from './auth.js';
 import { Storage } from './storage.js';
 import { Permissions, PERMISSION_MODULES, PERMISSION_ACTIONS } from './permissions.js';
-import { Components } from './components.js';
+import { Components, escapeHtml } from './components.js';
 import { I18n } from './i18n.js';
 
 export const SettingsView = {
@@ -46,7 +46,7 @@ export const SettingsView = {
               <p class="text-xs text-slate-500 mt-0.5">${I18n.t('settings.langSettingsSub', 'Choose your preferred language. Arabic will automatically activate Right-to-Left (RTL) mode.')}</p>
             </div>
             <span class="px-2.5 py-1 text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200 rounded-md uppercase">
-              ${currentLang}
+              ${escapeHtml(currentLang)}
             </span>
           </div>
 
@@ -124,7 +124,7 @@ export const SettingsView = {
                   type="text"
                   name="institutionName"
                   required
-                  value="${settings.institutionName}"
+                  value="${escapeHtml(settings.institutionName || '')}"
                   class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-medium text-slate-900"
                 />
               </div>
@@ -134,7 +134,7 @@ export const SettingsView = {
                 <input
                   type="text"
                   name="address"
-                  value="${settings.address}"
+                  value="${escapeHtml(settings.address || '')}"
                   class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-medium text-slate-900"
                 />
               </div>
@@ -144,7 +144,7 @@ export const SettingsView = {
                 <input
                   type="tel"
                   name="contactPhone"
-                  value="${settings.contactPhone}"
+                  value="${escapeHtml(settings.contactPhone || '')}"
                   class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-mono text-slate-900"
                 />
               </div>
@@ -154,7 +154,7 @@ export const SettingsView = {
                 <input
                   type="email"
                   name="contactEmail"
-                  value="${settings.contactEmail}"
+                  value="${escapeHtml(settings.contactEmail || '')}"
                   class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-mono text-slate-900"
                 />
               </div>
@@ -169,13 +169,16 @@ export const SettingsView = {
 
             <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
               <div>
-                <label class="block font-semibold text-slate-700 mb-1">Active Academic Year</label>
-                <input
-                  type="text"
+                <div class="flex items-center justify-between mb-1">
+                  <label class="block font-semibold text-slate-700">Active Academic Year</label>
+                  <a href="#academic-years" class="text-[11px] font-semibold text-blue-900 hover:underline">Manage Sessions &rarr;</a>
+                </div>
+                <select
                   name="academicYear"
-                  value="${settings.academicYear}"
                   class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-medium text-slate-900"
-                />
+                >
+                  ${Data.getAcademicYears().map(yr => `<option value="${escapeHtml(yr)}" ${(settings.academicYear || Data.getActiveAcademicYear()) === yr ? 'selected' : ''}>${escapeHtml(yr)}</option>`).join('')}
+                </select>
               </div>
 
               <div>
@@ -203,11 +206,11 @@ export const SettingsView = {
               <div class="grid grid-cols-2 gap-4">
                 <div>
                   <label class="text-slate-600 block mb-1">Midterm Weight (%):</label>
-                  <input type="number" name="weightedMidterm" min="0" max="100" value="${settings.weightedMidterm || 40}" class="w-full px-3 py-1.5 border border-slate-200 rounded bg-white font-mono"/>
+                  <input type="number" name="weightedMidterm" min="0" max="100" value="${escapeHtml(settings.weightedMidterm || 40)}" class="w-full px-3 py-1.5 border border-slate-200 rounded bg-white font-mono"/>
                 </div>
                 <div>
                   <label class="text-slate-600 block mb-1">Final Exam Weight (%):</label>
-                  <input type="number" name="weightedFinal" min="0" max="100" value="${settings.weightedFinal || 60}" class="w-full px-3 py-1.5 border border-slate-200 rounded bg-white font-mono"/>
+                  <input type="number" name="weightedFinal" min="0" max="100" value="${escapeHtml(settings.weightedFinal || 60)}" class="w-full px-3 py-1.5 border border-slate-200 rounded bg-white font-mono"/>
                 </div>
               </div>
             </div>
@@ -221,7 +224,7 @@ export const SettingsView = {
                 </div>
                 <p class="text-slate-600"><strong class="text-slate-900 tabular-nums">${classes.length}</strong> active classrooms configured</p>
                 <div class="flex flex-wrap gap-1">
-                  ${classes.slice(0, 6).map(c => `<span class="px-2 py-0.5 bg-white border border-slate-200 rounded text-[11px] text-slate-700 font-medium">${c.name}</span>`).join('')}
+                  ${classes.slice(0, 6).map(c => `<span class="px-2 py-0.5 bg-white border border-slate-200 rounded text-[11px] text-slate-700 font-medium">${escapeHtml(c.name)}</span>`).join('')}
                   ${classes.length > 6 ? `<span class="text-[11px] text-slate-400">+${classes.length - 6} more</span>` : ''}
                 </div>
               </div>
@@ -237,8 +240,8 @@ export const SettingsView = {
                     const cls = classes.find(c => c.id === sub.classId);
                     return `
                       <div class="flex items-center justify-between text-[11px] text-slate-600">
-                        <span class="truncate">${sub.name} (${cls ? cls.name : '—'})</span>
-                        <span class="font-mono font-bold text-slate-800 shrink-0">${sub.maxMarks} pts</span>
+                        <span class="truncate">${escapeHtml(sub.name)} (${cls ? escapeHtml(cls.name) : '—'})</span>
+                        <span class="font-mono font-bold text-slate-800 shrink-0">${escapeHtml(sub.maxMarks)} pts</span>
                       </div>
                     `;
                   }).join('')}
@@ -279,11 +282,11 @@ export const SettingsView = {
                     name="classFeeMonthly"
                     step="1"
                     required
-                    value="${settings.classFeeMonthly}"
+                    value="${escapeHtml(settings.classFeeMonthly)}"
                     class="w-full pl-8 pr-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-mono font-bold text-slate-900"
                   />
                   <span class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400 font-bold">
-                    ${settings.currencySymbol || '$'}
+                    ${escapeHtml(settings.currencySymbol || '$')}
                   </span>
                 </div>
               </div>
@@ -296,11 +299,11 @@ export const SettingsView = {
                     name="schoolFeeMonthly"
                     step="1"
                     required
-                    value="${settings.schoolFeeMonthly}"
+                    value="${escapeHtml(settings.schoolFeeMonthly)}"
                     class="w-full pl-8 pr-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-mono font-bold text-slate-900"
                   />
                   <span class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400 font-bold">
-                    ${settings.currencySymbol || '$'}
+                    ${escapeHtml(settings.currencySymbol || '$')}
                   </span>
                 </div>
               </div>
@@ -317,10 +320,10 @@ export const SettingsView = {
             </div>
           </div>
 
-          <!-- Section 4: My Profile & Password -->
+          <!-- Section 4: Administrator Profile -->
           <div class="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
             <h3 class="text-sm font-bold text-slate-900 border-b border-slate-100 pb-2 flex items-center gap-2">
-              ${Components.icon('lock', 'w-4 h-4 text-blue-600')} ${I18n.t('settings.accountSecurity', 'Account Security & Change Password')}
+              ${Components.icon('user', 'w-4 h-4 text-blue-600')} ${I18n.t('settings.adminProfile', 'Administrator Profile')}
             </h3>
 
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
@@ -329,18 +332,8 @@ export const SettingsView = {
                 <input
                   type="text"
                   name="userName"
-                  value="${currentUser ? currentUser.fullName : ''}"
+                  value="${currentUser ? escapeHtml(currentUser.fullName || '') : ''}"
                   class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 text-slate-900 font-medium"
-                />
-              </div>
-
-              <div>
-                <label class="block font-semibold text-slate-700 mb-1">New Password (leave blank to keep current)</label>
-                <input
-                  type="password"
-                  name="newPassword"
-                  placeholder="Enter new password"
-                  class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 text-slate-900"
                 />
               </div>
             </div>
@@ -350,6 +343,64 @@ export const SettingsView = {
           <div class="flex items-center justify-end">
             <button type="submit" class="flex items-center gap-1.5 px-6 py-2.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm transition-colors">
               ${Components.icon('check', 'w-4 h-4')} ${I18n.t('settings.saveBtn', 'Save System Preferences')}
+            </button>
+          </div>
+        </form>
+
+        <!-- Section 4B: Account Security & Change Password (Dedicated Authenticated Form) -->
+        <form id="settings-change-password-form" class="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
+          <h3 class="text-sm font-bold text-slate-900 border-b border-slate-100 pb-2 flex items-center gap-2">
+            ${Components.icon('lock', 'w-4 h-4 text-blue-600')} ${I18n.t('settings.accountSecurity', 'Account Security & Change Password')}
+          </h3>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+            <div>
+              <label class="block font-semibold text-slate-700 mb-1">Current Password <span class="text-rose-500">*</span></label>
+              <input
+                type="password"
+                id="settings-current-password"
+                name="currentPassword"
+                required
+                autocomplete="current-password"
+                placeholder="Enter current password"
+                class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 text-slate-900"
+              />
+            </div>
+
+            <div>
+              <label class="block font-semibold text-slate-700 mb-1">New Password (min 8 characters) <span class="text-rose-500">*</span></label>
+              <input
+                type="password"
+                id="settings-new-password"
+                name="newPassword"
+                required
+                minlength="8"
+                autocomplete="new-password"
+                placeholder="Enter new password"
+                class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 text-slate-900"
+              />
+            </div>
+
+            <div>
+              <label class="block font-semibold text-slate-700 mb-1">Confirm New Password <span class="text-rose-500">*</span></label>
+              <input
+                type="password"
+                id="settings-confirm-password"
+                name="confirmPassword"
+                required
+                minlength="8"
+                autocomplete="new-password"
+                placeholder="Confirm new password"
+                class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 text-slate-900"
+              />
+            </div>
+          </div>
+
+          <div id="settings-change-pass-error" class="hidden p-2.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 text-xs font-medium"></div>
+
+          <div class="flex items-center justify-end">
+            <button type="submit" id="settings-change-pass-submit-btn" class="flex items-center gap-1.5 px-5 py-2.5 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded-lg shadow-sm transition-colors">
+              ${Components.icon('key', 'w-4 h-4')} Update Password
             </button>
           </div>
         </form>
@@ -387,26 +438,26 @@ export const SettingsView = {
                   return `
                     <tr class="hover:bg-slate-50/70 transition-colors">
                       <td class="py-3 px-4 font-bold text-slate-900">
-                        ${u.fullName}
+                        ${escapeHtml(u.fullName)}
                         ${isSuperAdmin ? '<span class="ml-1.5 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">Primary</span>' : ''}
                       </td>
-                      <td class="py-3 px-4 font-mono text-slate-600">${u.email}</td>
+                      <td class="py-3 px-4 font-mono text-slate-600">${escapeHtml(u.email)}</td>
                       <td class="py-3 px-4 text-center">
                         <span class="inline-flex px-2 py-0.5 rounded text-[11px] font-bold ${u.role === 'ADMIN' ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'bg-slate-100 text-slate-700 border border-slate-200'}">
-                          ${u.role}
+                          ${escapeHtml(u.role)}
                         </span>
                       </td>
                       <td class="py-3 px-4 text-center">
                         <span class="inline-flex px-2 py-0.5 rounded text-[11px] font-semibold ${(u.status || 'Active') === 'Active' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}">
-                          ${u.status || 'Active'}
+                          ${escapeHtml(u.status || 'Active')}
                         </span>
                       </td>
-                      <td class="py-3 px-4 text-slate-600 max-w-xs">${summary}</td>
+                      <td class="py-3 px-4 text-slate-600 max-w-xs">${escapeHtml(summary)}</td>
                       <td class="py-3 px-4 text-right">
                         <button
                           type="button"
                           class="edit-user-perms-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors"
-                          data-user-id="${u.id}"
+                          data-user-id="${escapeHtml(u.id)}"
                         >
                           ${Components.icon('shield-check', 'w-3.5 h-3.5')} Edit Permissions
                         </button>
@@ -433,21 +484,6 @@ export const SettingsView = {
             ${Components.icon('download', 'w-4 h-4 text-amber-300')} Download Complete Project (ZIP)
           </button>
         </div>
-
-        <!-- Danger Zone: Reset Demo Data -->
-        <div class="bg-rose-50/50 p-6 rounded-xl border border-rose-200 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-          <div>
-            <h3 class="text-sm font-bold text-rose-900 flex items-center gap-2">
-              ${Components.icon('alert-circle', 'w-4 h-4 text-rose-600')} ${I18n.t('settings.resetDemoData', 'Reset Demo Data')}
-            </h3>
-            <p class="text-xs text-rose-700 mt-1 max-w-xl">
-              ${I18n.t('settings.resetNotice', 'Restore the factory sample dataset. Requires explicit confirmation.')}
-            </p>
-          </div>
-          <button id="reset-demo-btn" type="button" class="shrink-0 flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg shadow-sm transition-colors">
-            ${Components.icon('refresh-cw', 'w-4 h-4')} ${I18n.t('settings.resetDemoData', 'Reset Demo Data')}
-          </button>
-        </div>
       </div>
     `;
 
@@ -459,7 +495,7 @@ export const SettingsView = {
     const targetUser = users.find(u => u.id === userId);
     if (!targetUser) return;
 
-    const isSuperAdmin = targetUser.id === 'usr-1' && targetUser.role === 'ADMIN';
+    const isSuperAdmin = Boolean(targetUser.is_superuser) && targetUser.role === 'ADMIN';
     const isTeacher = targetUser.role === 'TEACHER';
     const currentPerms = Permissions.getUserPermissions(targetUser);
 
@@ -476,8 +512,8 @@ export const SettingsView = {
       <form id="user-permissions-form" class="space-y-4 text-xs">
         <div class="flex items-center justify-between p-3.5 rounded-xl bg-slate-50 border border-slate-200">
           <div>
-            <h4 class="text-sm font-bold text-slate-900">${targetUser.fullName}</h4>
-            <p class="text-slate-500 font-mono">${targetUser.email} · <span class="font-sans font-bold text-blue-700">${targetUser.role}</span></p>
+            <h4 class="text-sm font-bold text-slate-900">${escapeHtml(targetUser.fullName)}</h4>
+            <p class="text-slate-500 font-mono">${escapeHtml(targetUser.email)} · <span class="font-sans font-bold text-blue-700">${escapeHtml(targetUser.role)}</span></p>
           </div>
           ${!isSuperAdmin ? `
             <button type="button" id="reset-role-defaults-btn" class="px-3 py-1.5 text-[11px] font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-100">
@@ -642,24 +678,113 @@ export const SettingsView = {
 
         Data.updateSettings(updatedSettings);
 
+        if (updatedSettings.academicYear && Permissions.canSetCurrentAcademicYear(Auth.getCurrentUser())) {
+          const records = Data.getAcademicYearRecords();
+          const matchYear = records.find(r => r.name === updatedSettings.academicYear);
+          if (matchYear && !matchYear.isCurrent && matchYear.status !== 'COMPLETED') {
+            Data.setCurrentAcademicYear(matchYear.id).catch(e => {
+              console.warn('Sync AY error:', e);
+              Components.showToast(e?.data?.detail || e?.message || 'Unable to switch active academic year.', 'error', 4000);
+            });
+          }
+        }
+
         const currentUser = Auth.getCurrentUser();
-        const newPass = formData.get('newPassword');
-        const newName = formData.get('userName');
-        if (currentUser) {
+        const newName = (formData.get('userName') || '').trim();
+        if (currentUser && newName) {
           const userObj = Data.getUserByEmail(currentUser.email);
-          if (userObj) {
-            userObj.fullName = newName || userObj.fullName;
-            if (newPass && newPass.trim().length > 0) {
-              userObj.password = newPass.trim();
-            }
-            Data.updateUser(userObj.id, userObj);
-            currentUser.fullName = userObj.fullName;
+          if (userObj && userObj.fullName !== newName) {
+            const { password: _ignoredPassword, ...safeProfile } = userObj;
+            Data.updateUser(userObj.id, { ...safeProfile, fullName: newName }).catch(err => {
+              console.warn('Profile name sync failed:', err);
+            });
+            currentUser.fullName = newName;
             Storage.set(Storage.KEYS.SESSION, currentUser);
           }
         }
 
         Components.showToast('System preferences saved successfully.', 'success');
         this.render(container);
+      });
+    }
+
+    const changePassForm = container.querySelector('#settings-change-password-form');
+    if (changePassForm) {
+      changePassForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const fd = new FormData(changePassForm);
+        const cur = String(fd.get('currentPassword') || '');
+        const next = String(fd.get('newPassword') || '');
+        const conf = String(fd.get('confirmPassword') || '');
+        const errEl = container.querySelector('#settings-change-pass-error');
+        const submitBtn = container.querySelector('#settings-change-pass-submit-btn');
+
+        const showError = (message) => {
+          if (errEl) {
+            errEl.classList.remove('hidden');
+            errEl.textContent = message;
+          }
+          Components.showToast(message, 'error');
+        };
+
+        if (errEl) {
+          errEl.classList.add('hidden');
+          errEl.textContent = '';
+        }
+
+        if (!cur) {
+          showError('Current password is required.');
+          return;
+        }
+        if (next.length < 8) {
+          showError('New password must be at least 8 characters long.');
+          return;
+        }
+        if (next !== conf) {
+          showError('New password and confirmation do not match.');
+          return;
+        }
+        if (cur === next) {
+          showError('New password must be different from the current password.');
+          return;
+        }
+
+        const originalLabel = submitBtn ? submitBtn.textContent : 'Update Password';
+        if (submitBtn) {
+          submitBtn.disabled = true;
+          submitBtn.textContent = 'Updating...';
+        }
+
+        try {
+          const res = await Auth.changePassword(cur, next, conf);
+          if (!res || !res.success) {
+            showError(res?.error || 'Failed to update password.');
+            if (submitBtn) {
+              submitBtn.disabled = false;
+              submitBtn.textContent = originalLabel;
+            }
+            return;
+          }
+
+          if (typeof changePassForm.reset === 'function') {
+            changePassForm.reset();
+          }
+          ['#settings-current-password', '#settings-new-password', '#settings-confirm-password'].forEach(sel => {
+            const input = container.querySelector(sel);
+            if (input) input.value = '';
+          });
+          if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.textContent = originalLabel;
+          }
+          Components.showToast(res.message || 'Your password has been updated successfully.', 'success');
+        } catch (err) {
+          showError(err?.message || 'Failed to update password.');
+          if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.textContent = originalLabel;
+          }
+        }
       });
     }
 
@@ -674,24 +799,6 @@ export const SettingsView = {
       downloadZipBtn.addEventListener('click', async () => {
         if (!Permissions.isAdmin(Auth.getCurrentUser())) return;
         await Components.downloadProjectZip(downloadZipBtn);
-      });
-    }
-
-    const resetBtn = container.querySelector('#reset-demo-btn');
-    if (resetBtn) {
-      resetBtn.addEventListener('click', () => {
-        Components.confirmDialog({
-          title: 'Confirm Reset Demo Data',
-          message: 'Are you sure you want to restore the demonstration school dataset? All newly added students, examination marks, and payment entries will be reset to factory sample data.',
-          confirmText: 'Yes, Reset Demo Data',
-          isDestructive: true,
-          onConfirm: () => {
-            Storage.resetToSeed();
-            Components.showToast('Demo dataset restored to factory defaults.', 'success', 4000);
-            window.location.hash = '#dashboard';
-            window.location.reload();
-          }
-        });
       });
     }
   }

@@ -23,6 +23,7 @@ from django.db import models
 
 class FeeStructure(models.Model):
     CATEGORY_CHOICES = [
+        ("Monthly Fee", "Monthly Fee"),
         ("Class Fee", "Class Fee"),
         ("School Fee", "School Fee"),
         ("Registration", "Registration Fee"),
@@ -61,7 +62,7 @@ class FeeStructure(models.Model):
         constraints = [
             models.CheckConstraint(
                 condition=models.Q(
-                    fee_category__in=["Class Fee", "School Fee", "Registration", "Other"]
+                    fee_category__in=["Monthly Fee", "Class Fee", "School Fee", "Registration", "Other"]
                 ),
                 name="chk_fee_category",
             ),
@@ -81,12 +82,114 @@ class FeeStructure(models.Model):
         return f"{self.name} ({self.code}): {self.currency}{self.default_amount}"
 
 
+class MonthlyFeeStructure(models.Model):
+    """Effective-dated monthly fee snapshot for one classroom."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    classroom = models.ForeignKey(
+        "academics.Classroom",
+        on_delete=models.RESTRICT,
+        related_name="monthly_fee_structures",
+        db_column="class_id",
+    )
+    academic_year = models.CharField(max_length=20)
+    effective_from = models.DateField()
+    effective_to = models.DateField(null=True, blank=True)
+    class_fee_structure = models.ForeignKey(
+        FeeStructure,
+        null=True,
+        blank=True,
+        on_delete=models.RESTRICT,
+        related_name="class_fee_versions",
+    )
+    school_fee_structure = models.ForeignKey(
+        FeeStructure,
+        null=True,
+        blank=True,
+        on_delete=models.RESTRICT,
+        related_name="school_fee_versions",
+    )
+    other_fee_structure = models.ForeignKey(
+        FeeStructure,
+        null=True,
+        blank=True,
+        on_delete=models.RESTRICT,
+        related_name="other_fee_versions",
+    )
+    monthly_fee_structure = models.ForeignKey(
+        FeeStructure,
+        null=True,
+        blank=True,
+        on_delete=models.RESTRICT,
+        related_name="monthly_fee_versions",
+    )
+    currency = models.CharField(max_length=3, default="USD")
+    is_active = models.BooleanField(default=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="monthly_fee_structures_created",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "studently_monthly_fee_structures"
+        ordering = ["classroom__name", "-effective_from", "-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["classroom", "effective_from"],
+                name="unique_class_monthly_fee_effective_from",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["classroom", "effective_from", "effective_to"],
+                name="idx_monthly_fee_effective",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.classroom} — {self.effective_from:%Y-%m}"
+
+    @property
+    def class_fee(self):
+        return self.class_fee_structure.default_amount if self.class_fee_structure_id else Decimal("0.00")
+
+    @property
+    def school_fee(self):
+        return self.school_fee_structure.default_amount if self.school_fee_structure_id else Decimal("0.00")
+
+    @property
+    def other_fee(self):
+        return self.other_fee_structure.default_amount if self.other_fee_structure else Decimal("0.00")
+
+    @property
+    def monthly_total(self):
+        return self.monthly_fee
+
+    @property
+    def monthly_fee(self):
+        if self.monthly_fee_structure_id:
+            return self.monthly_fee_structure.default_amount
+        # Compatibility for fee structures created before the single-fee policy.
+        return self.class_fee + self.school_fee + self.other_fee
+
+
 class StudentInvoice(models.Model):
+    STATUS_UNPAID = "Unpaid"
+    STATUS_PARTIALLY_PAID = "Partially Paid"
+    STATUS_PAID = "Paid"
+    STATUS_CANCELLED = "Cancelled"
+    OUTSTANDING_STATUSES = (STATUS_UNPAID, STATUS_PARTIALLY_PAID)
+    ACTIVE_STATUSES = (STATUS_UNPAID, STATUS_PARTIALLY_PAID, STATUS_PAID)
+
     STATUS_CHOICES = [
-        ("Unpaid", "Unpaid"),
-        ("Partially Paid", "Partially Paid"),
-        ("Paid", "Paid"),
-        ("Cancelled", "Cancelled"),
+        (STATUS_UNPAID, "Unpaid"),
+        (STATUS_PARTIALLY_PAID, "Partially Paid"),
+        (STATUS_PAID, "Paid"),
+        (STATUS_CANCELLED, "Cancelled"),
     ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -158,14 +261,14 @@ class StudentInvoice(models.Model):
         return max(Decimal("0.00"), self.total_amount_due - self.total_amount_paid)
 
     def reconcile_status(self):
-        if self.status == "Cancelled":
+        if self.status == self.STATUS_CANCELLED:
             return
-        if self.total_amount_paid >= self.total_amount_due:
-            self.status = "Paid"
+        if self.total_amount_due > Decimal("0.00") and self.total_amount_paid >= self.total_amount_due:
+            self.status = self.STATUS_PAID
         elif self.total_amount_paid > Decimal("0.00"):
-            self.status = "Partially Paid"
+            self.status = self.STATUS_PARTIALLY_PAID
         else:
-            self.status = "Unpaid"
+            self.status = self.STATUS_UNPAID
 
 
 class InvoiceItem(models.Model):
@@ -274,12 +377,17 @@ class StudentPayment(models.Model):
         ("ZAAD", "ZAAD Mobile Money"),
         ("eDahab", "eDahab Mobile Money"),
     ]
+    TX_PAYMENT = "Payment"
+    TX_REVERSAL = "Reversal"
+    TX_REFUND = "Refund"
+
     TRANSACTION_TYPE_CHOICES = [
-        ("Payment", "Payment"),
-        ("Reversal", "Reversal"),
-        ("Refund", "Refund"),
+        (TX_PAYMENT, "Payment"),
+        (TX_REVERSAL, "Reversal"),
+        (TX_REFUND, "Refund"),
     ]
     FEE_CATEGORY_CHOICES = [
+        ("Monthly Fee", "Monthly Fee"),
         ("Class Fee", "Class Fee"),
         ("School Fee", "School Fee"),
         ("Registration", "Registration Fee"),
@@ -368,7 +476,7 @@ class StudentPayment(models.Model):
             ),
             models.CheckConstraint(
                 condition=models.Q(
-                    fee_category__in=["Class Fee", "School Fee", "Registration", "Other"]
+                    fee_category__in=["Monthly Fee", "Class Fee", "School Fee", "Registration", "Other"]
                 ),
                 name="chk_payment_fee_category",
             ),

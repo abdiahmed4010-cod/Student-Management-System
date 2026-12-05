@@ -4,7 +4,7 @@
  */
 
 import { Data } from './data.js';
-import { Components } from './components.js';
+import { Components, escapeHtml, trustedHtml } from './components.js';
 
 let activeClassFilter = '';
 
@@ -43,15 +43,15 @@ export const SubjectsView = {
             <select id="subject-class-select" class="py-2 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-medium text-slate-800">
               <option value="">All Classes (${allSubjects.length} subjects)</option>
               ${classes.map(c => `
-                <option value="${c.id}" ${activeClassFilter === c.id ? 'selected' : ''}>
-                  ${c.name} (${allSubjects.filter(s => s.classId === c.id).length} subjects)
+                <option value="${escapeHtml(c.id)}" ${activeClassFilter === c.id ? 'selected' : ''}>
+                  ${escapeHtml(c.name)} (${allSubjects.filter(s => s.classId === c.id).length} subjects)
                 </option>
               `).join('')}
             </select>
           </div>
 
           <div class="text-xs text-slate-500">
-            Selected Class: <strong class="text-slate-800">${currentClass ? currentClass.name : 'All Classes'}</strong>
+            Selected Class: <strong class="text-slate-800">${escapeHtml(currentClass ? currentClass.name : 'All Classes')}</strong>
           </div>
         </div>
 
@@ -73,20 +73,20 @@ export const SubjectsView = {
                   const cls = classes.find(c => c.id === sub.classId);
                   return `
                     <tr class="hover:bg-slate-50/80 transition-colors">
-                      <td class="py-3 px-4 font-semibold text-slate-900">${sub.name}</td>
-                      <td class="py-3 px-4 font-mono text-slate-500">${sub.code || '—'}</td>
+                      <td class="py-3 px-4 font-semibold text-slate-900">${escapeHtml(sub.name)}</td>
+                      <td class="py-3 px-4 font-mono text-slate-500">${escapeHtml(sub.code || '—')}</td>
                       <td class="py-3 px-4">
                         <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium bg-slate-100 text-slate-800">
-                          ${cls ? cls.name : 'Unknown Class'}
+                          ${escapeHtml(cls ? cls.name : 'Unknown Class')}
                         </span>
                       </td>
                       <td class="py-3 px-4 text-right tabular-nums font-bold text-slate-800">${sub.maxMarks} pts</td>
                       <td class="py-3 px-4 text-right whitespace-nowrap">
                         <div class="inline-flex items-center gap-1">
-                          <button class="edit-subject-btn p-1.5 text-slate-400 hover:text-amber-600 hover:bg-slate-50 rounded-md" data-id="${sub.id}" title="Edit Subject">
+                          <button class="edit-subject-btn p-1.5 text-slate-400 hover:text-amber-600 hover:bg-slate-50 rounded-md" data-id="${escapeHtml(sub.id)}" title="Edit Subject">
                             ${Components.icon('edit', 'w-4 h-4')}
                           </button>
-                          <button class="delete-subject-btn p-1.5 text-slate-400 hover:text-rose-600 hover:bg-slate-50 rounded-md" data-id="${sub.id}" title="Delete Subject">
+                          <button class="delete-subject-btn p-1.5 text-slate-400 hover:text-rose-600 hover:bg-slate-50 rounded-md" data-id="${escapeHtml(sub.id)}" title="Delete Subject">
                             ${Components.icon('trash-2', 'w-4 h-4')}
                           </button>
                         </div>
@@ -148,7 +148,7 @@ export const SubjectsView = {
 
         Components.confirmDialog({
           title: `Delete Subject: ${sub.name}`,
-          message: `Are you sure you want to remove <strong>${sub.name}</strong>? This subject column will no longer appear in future exam spreadsheets for this class.`,
+          messageHtml: trustedHtml`Are you sure you want to remove <strong>${sub.name}</strong>? This subject column will no longer appear in future exam spreadsheets for this class.`,
           confirmText: 'Delete Subject',
           isDestructive: true,
           onConfirm: async () => {
@@ -192,7 +192,7 @@ export const SubjectsView = {
             name="name" 
             required 
             placeholder="e.g. Mathematics, English Language, Physics" 
-            value="${isEdit ? existing.name : ''}"
+            value="${isEdit ? escapeHtml(existing.name || '') : ''}"
             class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none"
           />
         </div>
@@ -204,7 +204,7 @@ export const SubjectsView = {
               type="text" 
               name="code" 
               placeholder="e.g. MATH101" 
-              value="${isEdit ? existing.code : ''}"
+              value="${isEdit ? escapeHtml(existing.code || '') : ''}"
               class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none font-mono"
             />
           </div>
@@ -226,8 +226,8 @@ export const SubjectsView = {
           <label class="block font-semibold text-slate-700 mb-1">Assign to Class <span class="text-rose-500">*</span></label>
           <select name="classId" required class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none">
             ${classes.map(c => `
-              <option value="${c.id}" ${(isEdit && existing.classId === c.id) || (!isEdit && activeClassFilter === c.id) ? 'selected' : ''}>
-                ${c.name} (${c.academicYear})
+              <option value="${escapeHtml(c.id)}" ${(isEdit && existing.classId === c.id) || (!isEdit && activeClassFilter === c.id) ? 'selected' : ''}>
+                ${escapeHtml(c.name)} (${escapeHtml(c.academicYear)})
               </option>
             `).join('')}
           </select>
@@ -244,7 +244,7 @@ export const SubjectsView = {
       </form>
     `;
 
-    Components.openModal(content, isEdit ? `Edit Subject: ${existing.name}` : 'Create New Subject', { maxWidth: 'max-w-md' });
+    Components.openModal(content, isEdit ? `Edit Subject: ${escapeHtml(existing.name)}` : 'Create New Subject', { maxWidth: 'max-w-md' });
 
     document.getElementById('modal-cancel-sub').addEventListener('click', () => Components.closeModal());
 

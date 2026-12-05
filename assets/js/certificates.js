@@ -1425,8 +1425,20 @@ export const CertificatesView = {
     const printBtn = document.getElementById('btn-print-documents');
     if (printBtn) {
       printBtn.addEventListener('click', async () => {
-        if (previewItems.length === 0) return;
-        await Components.triggerPrint({ orientation: 'portrait', targetSelector: '.printable-area' });
+        if (this._isPrinting || previewItems.length === 0) return;
+        const activeUser = Auth.getCurrentUser();
+        if (!Permissions.canAccessCertificates(activeUser) || !Permissions.hasPermission(activeUser, 'certificates', 'print')) {
+          Components.showToast('You do not have permission to print certificates or transcripts.', 'error');
+          return;
+        }
+        this._isPrinting = true;
+        printBtn.disabled = true;
+        try {
+          await Components.triggerPrint({ orientation: 'portrait', targetSelector: '.printable-area' });
+        } finally {
+          this._isPrinting = false;
+          printBtn.disabled = false;
+        }
       });
     }
 
@@ -1434,15 +1446,21 @@ export const CertificatesView = {
     const pdfBtn = document.getElementById('btn-download-pdf');
     if (pdfBtn) {
       pdfBtn.addEventListener('click', async () => {
-        if (previewItems.length === 0) return;
+        if (this._isGeneratingPdf || previewItems.length === 0) return;
+        const activeUser = Auth.getCurrentUser();
+        if (!Permissions.canAccessCertificates(activeUser) || !Permissions.hasPermission(activeUser, 'certificates', 'export')) {
+          Components.showToast('You do not have permission to export certificates or transcripts.', 'error');
+          return;
+        }
         const origHtml = pdfBtn.innerHTML;
+        this._isGeneratingPdf = true;
         pdfBtn.disabled = true;
         pdfBtn.innerHTML = `${Components.icon('refresh-cw', 'w-3.5 h-3.5 animate-spin')} Generating PDF...`;
         try {
           if (this.state.section === 'certificates') {
             await this.exportCertificatesPDF(previewItems);
           } else {
-            await this.exportTranscriptsPDF(previewItems, user);
+            await this.exportTranscriptsPDF(previewItems, activeUser);
           }
           Components.showToast(
             previewItems.length > 1
@@ -1454,6 +1472,7 @@ export const CertificatesView = {
           const msg = err instanceof Error ? err.message : 'PDF export error.';
           Components.showToast(`Failed to generate PDF: ${msg}`, 'error');
         } finally {
+          this._isGeneratingPdf = false;
           pdfBtn.disabled = false;
           pdfBtn.innerHTML = origHtml;
         }
@@ -1461,8 +1480,17 @@ export const CertificatesView = {
     }
   },
 
+  MAX_CERTIFICATE_BATCH: 100,
+
   async exportCertificatesPDF(items) {
     if (!items || items.length === 0) return null;
+    const activeUser = Auth.getCurrentUser();
+    if (!Permissions.canAccessCertificates(activeUser) || !Permissions.hasPermission(activeUser, 'certificates', 'export')) {
+      throw new Error('You do not have permission to export certificates.');
+    }
+    if (items.length > this.MAX_CERTIFICATE_BATCH) {
+      throw new Error(`Batch PDF export is limited to ${this.MAX_CERTIFICATE_BATCH} documents per request.`);
+    }
     const settings = Data.getSettings();
     const instName = settings.institutionName || 'MADARASATUL AL-IMAAM';
     const address = settings.address || 'Hargeisa, Somaliland';
@@ -1638,6 +1666,13 @@ export const CertificatesView = {
 
   async exportTranscriptsPDF(items, user = null) {
     if (!items || items.length === 0) return null;
+    const activeUser = user || Auth.getCurrentUser();
+    if (!Permissions.canAccessCertificates(activeUser) || !Permissions.hasPermission(activeUser, 'certificates', 'export')) {
+      throw new Error('You do not have permission to export academic transcripts.');
+    }
+    if (items.length > this.MAX_CERTIFICATE_BATCH) {
+      throw new Error(`Batch PDF export is limited to ${this.MAX_CERTIFICATE_BATCH} documents per request.`);
+    }
     const settings = Data.getSettings();
     const instName = settings.institutionName || 'MADARASATUL AL-IMAAM';
     const address = settings.address || 'Hargeisa, Somaliland';

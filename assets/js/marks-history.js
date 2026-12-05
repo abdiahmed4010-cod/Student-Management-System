@@ -8,12 +8,12 @@
 import { Data } from './data.js';
 import { Auth } from './auth.js';
 import { Permissions } from './permissions.js';
-import { Components } from './components.js';
+import { Components, escapeHtml } from './components.js';
 import { I18n } from './i18n.js';
 
 let filterClassId = '';
 let filterExamType = '';
-let filterTerm = '';
+let filterAcademicYear = '';
 
 export const MarksHistoryView = {
   render(container) {
@@ -61,7 +61,10 @@ export const MarksHistoryView = {
     allExams.forEach(exam => {
       if (!availableClasses.some(c => c.id === exam.classId)) return;
       const cls = classes.find(c => c.id === exam.classId);
-      const classSubjects = availableSubjects.filter(s => s.classId === exam.classId);
+      let classSubjects = availableSubjects.filter(s => s.classId === exam.classId);
+      if (exam.subjectId) {
+        classSubjects = classSubjects.filter(s => s.id === exam.subjectId);
+      }
       const classStudents = students.filter(s => s.classId === exam.classId);
 
       classSubjects.forEach(sub => {
@@ -79,7 +82,7 @@ export const MarksHistoryView = {
                 enteredCount++;
                 markSum += val;
                 studentScores.push({
-                  studentId: st.id,
+                  studentId: st.admissionNumber || st.id,
                   studentName: st.fullName,
                   score: val,
                   activity: markObj.activity,
@@ -99,10 +102,11 @@ export const MarksHistoryView = {
           className: cls ? cls.name : 'Unknown',
           subjectId: sub.id,
           subjectName: sub.name,
-          maxMarks: sub.maxMarks,
+          maxMarks: exam.maxMarks || sub.maxMarks,
           examType: exam.examType,
+          examName: exam.examName || '',
           academicYear: exam.academicYear || '2026-2027',
-          term: exam.term || 'Term 1',
+          term: exam.term || '',
           studentCount: classStudents.length,
           enteredCount,
           totalMarksEntered: markSum,
@@ -121,8 +125,8 @@ export const MarksHistoryView = {
     if (filterExamType) {
       filtered = filtered.filter(r => r.examType === filterExamType);
     }
-    if (filterTerm) {
-      filtered = filtered.filter(r => r.term === filterTerm);
+    if (filterAcademicYear) {
+      filtered = filtered.filter(r => r.academicYear === filterAcademicYear);
     }
 
     container.innerHTML = `
@@ -165,8 +169,8 @@ export const MarksHistoryView = {
               <select id="marks-hist-class-filter" class="py-2 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-semibold text-slate-800">
                 <option value="">All My Classes</option>
                 ${availableClasses.map(c => `
-                  <option value="${c.id}" ${filterClassId === c.id ? 'selected' : ''}>
-                    ${c.name}
+                  <option value="${escapeHtml(c.id)}" ${filterClassId === c.id ? 'selected' : ''}>
+                    ${escapeHtml(c.name)}
                   </option>
                 `).join('')}
               </select>
@@ -178,20 +182,22 @@ export const MarksHistoryView = {
                 <option value="">All Exam Types</option>
                 <option value="Midterm" ${filterExamType === 'Midterm' ? 'selected' : ''}>Midterm Examination</option>
                 <option value="Final" ${filterExamType === 'Final' ? 'selected' : ''}>Final Examination</option>
+                <option value="Other" ${filterExamType === 'Other' ? 'selected' : ''}>Other Examination</option>
               </select>
             </div>
 
             <div>
-              <label class="block text-[11px] font-semibold text-slate-500 mb-1">Term:</label>
-              <select id="marks-hist-term-filter" class="py-2 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-medium text-slate-800">
-                <option value="">All Terms</option>
-                <option value="Term 1" ${filterTerm === 'Term 1' ? 'selected' : ''}>Term 1</option>
-                <option value="Term 2" ${filterTerm === 'Term 2' ? 'selected' : ''}>Term 2</option>
-                <option value="Term 3" ${filterTerm === 'Term 3' ? 'selected' : ''}>Term 3</option>
-              </select>
+              <label class="block text-[11px] font-semibold text-slate-500 mb-1">Academic Year:</label>
+              <input 
+                type="text" 
+                id="marks-hist-year-filter" 
+                placeholder="All Years" 
+                value="${escapeHtml(filterAcademicYear)}" 
+                class="py-2 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-medium text-slate-800 w-28"
+              />
             </div>
 
-            ${(filterClassId || filterExamType || filterTerm) ? `
+            ${(filterClassId || filterExamType || filterAcademicYear) ? `
               <div class="self-end">
                 <button id="clear-marks-filters-btn" class="px-3 py-2 text-xs font-semibold text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors">
                   Clear Filters
@@ -214,7 +220,7 @@ export const MarksHistoryView = {
                   <th class="py-3 px-4">Class</th>
                   <th class="py-3 px-4">Subject</th>
                   <th class="py-3 px-4">Examination</th>
-                  <th class="py-3 px-4">Year & Term</th>
+                  <th class="py-3 px-4">Academic Year</th>
                   <th class="py-3 px-4 text-center">Graded Students</th>
                   <th class="py-3 px-4 text-right">Class Average</th>
                   <th class="py-3 px-4">Date Saved</th>
@@ -224,28 +230,32 @@ export const MarksHistoryView = {
               <tbody class="divide-y divide-slate-100">
                 ${filtered.length > 0 ? filtered.map(row => `
                   <tr class="hover:bg-slate-50 transition-colors">
-                    <td class="py-3 px-4 font-bold text-slate-900">${row.className}</td>
+                    <td class="py-3 px-4 font-bold text-slate-900">${escapeHtml(row.className)}</td>
                     <td class="py-3 px-4">
-                      <span class="font-semibold text-blue-700">${row.subjectName}</span>
+                      <span class="font-semibold text-blue-700">${escapeHtml(row.subjectName)}</span>
                       <span class="text-[11px] text-slate-400 block">Max: ${row.maxMarks} pts</span>
                     </td>
                     <td class="py-3 px-4">
                       <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold ${
-                        row.examType === 'Final' ? 'bg-amber-50 text-amber-800 border border-amber-200' : 'bg-blue-50 text-blue-700 border border-blue-200'
+                        row.examType === 'Final'
+                          ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                          : row.examType === 'Other'
+                          ? 'bg-purple-50 text-purple-700 border border-purple-200'
+                          : 'bg-blue-50 text-blue-700 border border-blue-200'
                       }">
-                        ${row.examType} Exam
+                        ${escapeHtml(row.examType === 'Other' && row.examName ? row.examName : `${row.examType} Exam`)}
                       </span>
                     </td>
-                    <td class="py-3 px-4 font-mono text-slate-600">${row.academicYear} (${row.term})</td>
+                    <td class="py-3 px-4 font-mono text-slate-600">${escapeHtml(row.academicYear)}${row.term ? ` (${escapeHtml(row.term)})` : ''}</td>
                     <td class="py-3 px-4 text-center tabular-nums font-semibold text-slate-800">
                       ${row.enteredCount} / ${row.studentCount}
                     </td>
                     <td class="py-3 px-4 text-right tabular-nums font-bold text-slate-900">
                       ${row.avgScore} <span class="text-[11px] font-normal text-slate-400">/ ${row.maxMarks}</span>
                     </td>
-                    <td class="py-3 px-4 text-slate-500 tabular-nums">${row.dateSaved}</td>
+                    <td class="py-3 px-4 text-slate-500 tabular-nums">${escapeHtml(row.dateSaved)}</td>
                     <td class="py-3 px-4 text-right">
-                      <button class="view-mark-records-btn px-3 py-1 text-xs font-semibold text-blue-600 hover:text-blue-800 hover:bg-blue-50 rounded-lg transition-colors" data-id="${row.id}">
+                      <button class="view-mark-records-btn px-3 py-1 text-xs font-semibold text-blue-600 hover:text-blue-800 hover:bg-blue-50 rounded-lg transition-colors" data-id="${escapeHtml(row.id)}">
                         View Records
                       </button>
                     </td>
@@ -284,10 +294,10 @@ export const MarksHistoryView = {
       });
     }
 
-    const termFilter = container.querySelector('#marks-hist-term-filter');
-    if (termFilter) {
-      termFilter.addEventListener('change', (e) => {
-        filterTerm = e.target.value;
+    const yearFilter = container.querySelector('#marks-hist-year-filter');
+    if (yearFilter) {
+      yearFilter.addEventListener('change', (e) => {
+        filterAcademicYear = e.target.value.trim();
         this.render(container);
       });
     }
@@ -297,7 +307,7 @@ export const MarksHistoryView = {
       clearBtn.addEventListener('click', () => {
         filterClassId = '';
         filterExamType = '';
-        filterTerm = '';
+        filterAcademicYear = '';
         this.render(container);
       });
     }
@@ -327,9 +337,9 @@ export const MarksHistoryView = {
           <div class="flex items-center gap-3">
             ${Components.getLogoHtml('w-11 h-11')}
             <div>
-              <span class="text-[10px] font-bold uppercase tracking-wider text-amber-600 block">${settings.institutionName || 'MADARASATUL AL-IMAAM'}</span>
-              <h4 class="font-bold text-slate-900 text-sm">${row.className} · ${row.subjectName}</h4>
-              <p class="text-slate-500 font-medium mt-0.5">${row.examType} Exam (${row.academicYear} - ${row.term})</p>
+              <span class="text-[10px] font-bold uppercase tracking-wider text-amber-600 block">${escapeHtml(settings.institutionName || 'MADARASATUL AL-IMAAM')}</span>
+              <h4 class="font-bold text-slate-900 text-sm">${escapeHtml(row.className)} · ${escapeHtml(row.subjectName)}</h4>
+              <p class="text-slate-500 font-medium mt-0.5">${escapeHtml(row.examType === 'Other' && row.examName ? row.examName : row.examType + ' Exam')} (${escapeHtml(row.academicYear)}${row.term ? ' - ' + escapeHtml(row.term) : ''})</p>
             </div>
           </div>
           <div class="text-right">
@@ -352,8 +362,8 @@ export const MarksHistoryView = {
             <tbody class="divide-y divide-slate-100">
               ${row.scores.length > 0 ? row.scores.map(s => `
                 <tr class="hover:bg-slate-50">
-                  <td class="py-2 px-3 font-mono font-medium text-blue-600">${s.studentId}</td>
-                  <td class="py-2 px-3 font-semibold text-slate-900">${s.studentName}</td>
+                  <td class="py-2 px-3 font-mono font-medium text-blue-600">${escapeHtml(s.studentId)}</td>
+                  <td class="py-2 px-3 font-semibold text-slate-900">${escapeHtml(s.studentName)}</td>
                   <td class="py-2 px-3 text-right tabular-nums font-bold text-blue-700">${s.score} <span class="text-slate-400 font-normal">/ ${row.maxMarks}</span></td>
                   ${isAdmin ? `<td class="py-2 px-3 text-right tabular-nums text-slate-600">${s.activity !== null && s.activity !== undefined ? s.activity : '—'}</td>` : ''}
                   ${isAdmin ? `<td class="py-2 px-3 text-right tabular-nums font-bold text-slate-900">${s.total || s.score}</td>` : ''}

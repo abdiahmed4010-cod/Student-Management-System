@@ -78,7 +78,8 @@ class StudentsAttendanceExaminationsTests(TestCase):
 
     def test_student_contract_validation_queryset_and_promotion(self):
         self.assertIsInstance(self.student.id, uuid.UUID)
-        self.assertEqual(Student.generate_next_admission_number(), "STD-1002")
+        self.assertEqual(Student.generate_next_admission_number(2026), "STD-2026-001")
+        self.assertEqual(Student.generate_next_admission_number(2027), "STD-2027-001")
         self.assertEqual(list(Student.objects.for_teacher(self.teacher_user)), [self.student])
 
         # Admission number format validation
@@ -159,6 +160,7 @@ class StudentsAttendanceExaminationsTests(TestCase):
     def test_examinations_marks_and_summaries(self):
         exam = Examination.objects.create(
             classroom=self.class_a,
+            subject=self.subject,
             exam_type="Midterm",
             academic_year="2026-2027",
             term="Term 1",

@@ -8,7 +8,7 @@
 import { Data } from './data.js';
 import { Auth } from './auth.js';
 import { Permissions } from './permissions.js';
-import { Components } from './components.js';
+import { Components, escapeHtml, trustedHtml, renderSafeHtml } from './components.js';
 import { I18n } from './i18n.js';
 
 let selectedCategory = 'students';
@@ -142,35 +142,39 @@ const CATEGORY_DEFINITIONS = [
   }
 ];
 
+function styledSpan(className, text) {
+  return trustedHtml`<span class="${className}">${text}</span>`;
+}
+
 function renderAttendanceStatusBadge(status) {
   if (status === 'Present') {
-    return '<span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap">Present</span>';
+    return trustedHtml`<span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap">Present</span>`;
   }
   if (status === 'Excused') {
-    return '<span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 whitespace-nowrap">Excused</span>';
+    return trustedHtml`<span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 whitespace-nowrap">Excused</span>`;
   }
-  return '<span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200 whitespace-nowrap">Absent</span>';
+  return trustedHtml`<span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200 whitespace-nowrap">Absent</span>`;
 }
 
 function renderPaymentStatusBadge(status) {
   if (status === 'Paid') {
-    return '<span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap">Paid</span>';
+    return trustedHtml`<span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap">Paid</span>`;
   }
   if (status === 'Partially Paid') {
-    return '<span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 whitespace-nowrap">Partially Paid</span>';
+    return trustedHtml`<span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 whitespace-nowrap">Partially Paid</span>`;
   }
-  return '<span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200 whitespace-nowrap">Unpaid</span>';
+  return trustedHtml`<span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200 whitespace-nowrap">Unpaid</span>`;
 }
 
 function renderPositionBadge(pos) {
-  if (!pos) return '<span class="text-slate-400">—</span>';
+  if (!pos) return styledSpan('text-slate-400', '—');
   if (pos === 1) {
-    return `<span class="inline-flex items-center justify-center w-6 h-6 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-300 tabular-nums">${pos}</span>`;
+    return styledSpan('inline-flex items-center justify-center w-6 h-6 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-300 tabular-nums', pos);
   }
   if (pos <= 3) {
-    return `<span class="inline-flex items-center justify-center w-6 h-6 rounded-full text-[11px] font-bold bg-blue-50 text-blue-900 border border-blue-200 tabular-nums">${pos}</span>`;
+    return styledSpan('inline-flex items-center justify-center w-6 h-6 rounded-full text-[11px] font-bold bg-blue-50 text-blue-900 border border-blue-200 tabular-nums', pos);
   }
-  return `<span class="font-semibold text-slate-700 tabular-nums">${pos}</span>`;
+  return styledSpan('font-semibold text-slate-700 tabular-nums', pos);
 }
 
 export const ReportsView = {
@@ -240,12 +244,8 @@ export const ReportsView = {
       filterStudentId = scopedStudents[0].id;
     }
 
-    // Dynamic Academic Years
-    const yearSet = new Set([settings.academicYear || '2026-2027', '2025-2026']);
-    allExams.forEach(ex => {
-      if (ex.academicYear) yearSet.add(ex.academicYear);
-    });
-    const academicYears = Array.from(yearSet).sort().reverse();
+    // Dynamic Academic Years from Central Data Service
+    const academicYears = Data.getAcademicYears();
 
     // Scoped Subjects
     const teacherSubIds = !isAdmin ? Permissions.getTeacherAssignedSubjectIds(user) : null;
@@ -371,29 +371,29 @@ export const ReportsView = {
         <!-- Official Printable & Exportable Report Sheet (Dedicated Per-Report Layout) -->
         <div
           class="bg-white p-5 sm:p-8 rounded-xl border border-slate-200 border-t-4 border-t-blue-900 shadow-xs printable-area space-y-5"
-          data-report-cat="${selectedCategory}"
-          data-report-sub="${selectedSubReport}"
-          data-report-code="${activeReportData.reportCode || ''}"
-          data-print-orientation="${activeReportData.printOrientation || 'portrait'}"
+          data-report-cat="${escapeHtml(selectedCategory)}"
+          data-report-sub="${escapeHtml(selectedSubReport)}"
+          data-report-code="${escapeHtml(activeReportData.reportCode || '')}"
+          data-print-orientation="${escapeHtml(activeReportData.printOrientation || 'portrait')}"
         >
           <!-- Official School Letterhead -->
           <div class="border-b-2 border-blue-900 pb-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
             <div class="flex items-center gap-4">
               ${Components.getLogoHtml('w-16 h-16')}
               <div>
-                <span class="text-[10px] font-bold uppercase tracking-widest text-amber-600 block">AL-IMAAMA · ${activeReportData.categoryBadge || 'OFFICIAL MADRASAH REPORT'}</span>
-                <h2 class="text-xl font-black text-blue-900 tracking-tight">${settings.institutionName || 'MADARASATUL AL-IMAAM'}</h2>
-                <p class="text-xs text-slate-600 mt-0.5">${settings.address || 'Hargeisa, Somaliland'} · Tel: ${settings.contactPhone || '063-4129440'}</p>
-                <h3 class="text-sm font-bold text-blue-700 mt-1.5 uppercase tracking-wide">${activeReportData.title}</h3>
+                <span class="text-[10px] font-bold uppercase tracking-widest text-amber-600 block">AL-IMAAMA · ${escapeHtml(activeReportData.categoryBadge || 'OFFICIAL MADRASAH REPORT')}</span>
+                <h2 class="text-xl font-black text-blue-900 tracking-tight">${escapeHtml(settings.institutionName || 'MADARASATUL AL-IMAAM')}</h2>
+                <p class="text-xs text-slate-600 mt-0.5">${escapeHtml(settings.address || 'Hargeisa, Somaliland')} · Tel: ${escapeHtml(settings.contactPhone || '063-4129440')}</p>
+                <h3 class="text-sm font-bold text-blue-700 mt-1.5 uppercase tracking-wide">${escapeHtml(activeReportData.title)}</h3>
               </div>
             </div>
             <div class="text-left sm:text-right text-xs shrink-0 space-y-1">
               <div class="flex sm:justify-end items-center gap-1.5">
-                ${activeReportData.reportCode ? `<span class="inline-block px-2 py-0.5 text-[10px] font-mono font-bold bg-amber-50 text-amber-800 border border-amber-300 rounded">${activeReportData.reportCode}</span>` : ''}
+                ${activeReportData.reportCode ? `<span class="inline-block px-2 py-0.5 text-[10px] font-mono font-bold bg-amber-50 text-amber-800 border border-amber-300 rounded">${escapeHtml(activeReportData.reportCode)}</span>` : ''}
                 <span class="inline-block px-2.5 py-0.5 text-[10px] font-bold bg-blue-900 text-amber-300 border border-amber-400/50 rounded tracking-wider">OFFICIAL RECORD</span>
               </div>
-              ${activeReportData.academicPeriod ? `<p class="text-slate-600">Period: <strong class="text-slate-900">${activeReportData.academicPeriod}</strong></p>` : ''}
-              <p class="text-slate-600">Generated: <strong class="text-slate-900 tabular-nums">${new Date().toLocaleDateString()}</strong></p>
+              ${activeReportData.academicPeriod ? `<p class="text-slate-600">Period: <strong class="text-slate-900">${escapeHtml(activeReportData.academicPeriod)}</strong></p>` : ''}
+              <p class="text-slate-600">Generated: <strong class="text-slate-900 tabular-nums">${escapeHtml(new Date().toLocaleDateString())}</strong></p>
             </div>
           </div>
 
@@ -402,11 +402,11 @@ export const ReportsView = {
             ${Array.isArray(activeReportData.filterPills) && activeReportData.filterPills.length > 0 ? `
               <div class="flex flex-wrap items-center gap-x-4 gap-y-1">
                 ${activeReportData.filterPills.map(fp => `
-                  <span class="text-slate-700"><strong class="text-blue-900">${fp.label}:</strong> <span class="font-medium text-slate-900">${fp.value}</span></span>
+                  <span class="text-slate-700"><strong class="text-blue-900">${escapeHtml(fp.label)}:</strong> <span class="font-medium text-slate-900">${escapeHtml(fp.value)}</span></span>
                 `).join('')}
               </div>
             ` : `
-              <span class="text-slate-700"><strong class="text-blue-900">Report Scope:</strong> ${activeReportData.filterDescription}</span>
+              <span class="text-slate-700"><strong class="text-blue-900">Report Scope:</strong> ${escapeHtml(activeReportData.filterDescription)}</span>
             `}
             <span class="text-slate-700 shrink-0"><strong class="text-blue-900">Total Records:</strong> <span class="font-bold text-blue-900 tabular-nums">${activeReportData.rows.length}</span></span>
           </div>
@@ -421,7 +421,7 @@ export const ReportsView = {
               <thead class="bg-blue-900 text-white font-semibold border-b border-blue-950">
                 <tr>
                   ${activeReportData.headers.map(h => `
-                    <th class="py-2.5 px-3 whitespace-nowrap ${h.align === 'right' ? 'text-right' : h.align === 'center' ? 'text-center' : 'text-left'}">${h.label}</th>
+                    <th class="py-2.5 px-3 whitespace-nowrap ${h.align === 'right' ? 'text-right' : h.align === 'center' ? 'text-center' : 'text-left'}">${escapeHtml(h.label)}</th>
                   `).join('')}
                 </tr>
               </thead>
@@ -434,9 +434,10 @@ export const ReportsView = {
                       const nowrapClass = h && h.wrap ? '' : 'whitespace-nowrap';
                       const weightClass = idx === 0 ? 'font-semibold text-slate-900' : 'text-slate-700';
                       const numClass = h && h.numeric ? 'tabular-nums' : '';
+                      const renderedCell = renderSafeHtml(cell);
                       return `
                         <td class="py-2.5 px-3 ${alignClass} ${nowrapClass} ${weightClass} ${numClass}">
-                          ${cell}
+                          ${renderedCell}
                         </td>
                       `;
                     }).join('')}
@@ -444,7 +445,7 @@ export const ReportsView = {
                 `).join('') : `
                   <tr>
                     <td colspan="${Math.max(1, activeReportData.headers.length)}" class="p-8 text-center text-slate-500 font-medium">
-                      ${activeReportData.emptyMessage || 'No records found matching the selected filters.'}
+                      ${escapeHtml(activeReportData.emptyMessage || 'No records found matching the selected filters.')}
                     </td>
                   </tr>
                 `}
@@ -462,7 +463,7 @@ export const ReportsView = {
                         : t;
                       return `
                         <td class="py-2.5 px-3 whitespace-nowrap tabular-nums ${alignClass} text-blue-900">
-                          ${formattedTotal}
+                          ${escapeHtml(formattedTotal)}
                         </td>
                       `;
                     }).join('')}
@@ -479,7 +480,7 @@ export const ReportsView = {
             <div>
               <p class="font-semibold text-slate-800">Prepared By:</p>
               <div class="h-9 border-b border-slate-300 w-48 mt-2"></div>
-              <p class="text-[11px] mt-1">${user ? user.fullName : 'Administrator'} (${user ? user.role : 'ADMIN'})</p>
+              <p class="text-[11px] mt-1">${escapeHtml(user ? user.fullName : 'User')} (${escapeHtml(user && user.role ? user.role : 'Restricted')})</p>
             </div>
             <div class="sm:text-right">
               <p class="font-semibold text-slate-800">Principal / Authorized Signature:</p>
@@ -490,9 +491,9 @@ export const ReportsView = {
 
           <!-- Print-Only Document Footer -->
           <div class="print-only-flex items-center justify-between pt-3 mt-4 border-t border-slate-300 text-[10px] text-slate-600 avoid-page-break">
-            <span><strong class="text-blue-900">${settings.institutionName || 'MADARASATUL AL-IMAAM'}</strong> · AL-IMAAMA</span>
-            <span>${activeReportData.title}${activeReportData.reportCode ? ` (${activeReportData.reportCode})` : ''}</span>
-            <span class="tabular-nums">Generated: ${new Date().toLocaleDateString()}</span>
+            <span><strong class="text-blue-900">${escapeHtml(settings.institutionName || 'MADARASATUL AL-IMAAM')}</strong> · AL-IMAAMA</span>
+            <span>${escapeHtml(activeReportData.title)}${activeReportData.reportCode ? ` (${escapeHtml(activeReportData.reportCode)})` : ''}</span>
+            <span class="tabular-nums">Generated: ${escapeHtml(new Date().toLocaleDateString())}</span>
           </div>
         </div>
       </div>
@@ -512,7 +513,7 @@ export const ReportsView = {
         <label class="block text-[11px] font-semibold text-slate-600 mb-1">Class</label>
         <select id="report-class-select" class="w-full py-2 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-medium text-slate-800">
           ${allowAll ? `<option value="">${isAdmin ? 'All Classes' : 'All My Classes'}</option>` : ''}
-          ${availableClasses.map(c => `<option value="${c.id}" ${filterClassId === c.id ? 'selected' : ''}>${c.name}</option>`).join('')}
+          ${availableClasses.map(c => `<option value="${escapeHtml(c.id)}" ${filterClassId === c.id ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}
         </select>
       </div>
     `;
@@ -522,7 +523,7 @@ export const ReportsView = {
         <label class="block text-[11px] font-semibold text-slate-600 mb-1">Student</label>
         <select id="report-student-select" class="w-full py-2 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-medium text-slate-800">
           ${!required ? '<option value="">All Students</option>' : ''}
-          ${scopedStudents.map(s => `<option value="${s.id}" ${filterStudentId === s.id ? 'selected' : ''}>${s.fullName} (${s.id})</option>`).join('')}
+          ${scopedStudents.map(s => `<option value="${escapeHtml(s.id)}" ${filterStudentId === s.id ? 'selected' : ''}>${escapeHtml(s.fullName)} (${escapeHtml(s.admissionNumber || s.id)})</option>`).join('')}
         </select>
       </div>
     `;
@@ -530,7 +531,7 @@ export const ReportsView = {
     const studentSearchField = () => `
       <div>
         <label class="block text-[11px] font-semibold text-slate-600 mb-1">Student ID / Name</label>
-        <input type="text" id="report-student-query" value="${filterStudentQuery}" placeholder="e.g. STD-1001 or name" class="w-full py-2 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 text-slate-800" />
+        <input type="text" id="report-student-query" value="${escapeHtml(filterStudentQuery)}" placeholder="e.g. STD-1001 or name" class="w-full py-2 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 text-slate-800" />
       </div>
     `;
 
@@ -539,7 +540,7 @@ export const ReportsView = {
         <label class="block text-[11px] font-semibold text-slate-600 mb-1">Academic Year</label>
         <select id="report-year-select" class="w-full py-2 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-medium text-slate-800">
           ${allowAll ? '<option value="">All Academic Years</option>' : ''}
-          ${academicYears.map(yr => `<option value="${yr}" ${(filterAcademicYear || defaultVal) === yr ? 'selected' : ''}>${yr}</option>`).join('')}
+          ${academicYears.map(yr => `<option value="${escapeHtml(yr)}" ${(filterAcademicYear || defaultVal) === yr ? 'selected' : ''}>${escapeHtml(yr)}</option>`).join('')}
         </select>
       </div>
     `;
@@ -563,6 +564,7 @@ export const ReportsView = {
           ${allowAll ? '<option value="">All Exam Types</option>' : ''}
           <option value="Midterm" ${filterExamType === 'Midterm' ? 'selected' : ''}>Midterm</option>
           <option value="Final" ${filterExamType === 'Final' ? 'selected' : ''}>Final</option>
+          <option value="Other" ${filterExamType === 'Other' ? 'selected' : ''}>Other</option>
         </select>
       </div>
     `;
@@ -575,7 +577,7 @@ export const ReportsView = {
           ${scopedSubjects.map(s => {
             const cObj = availableClasses.find(c => c.id === s.classId);
             const label = filterClassId || !cObj ? s.name : `${s.name} (${cObj.name})`;
-            return `<option value="${s.id}" ${filterSubjectId === s.id ? 'selected' : ''}>${label}</option>`;
+            return `<option value="${escapeHtml(s.id)}" ${filterSubjectId === s.id ? 'selected' : ''}>${escapeHtml(label)}</option>`;
           }).join('')}
         </select>
       </div>
@@ -583,29 +585,29 @@ export const ReportsView = {
 
     const dateField = (label = 'Date') => `
       <div>
-        <label class="block text-[11px] font-semibold text-slate-600 mb-1">${label}</label>
-        <input type="date" id="report-date-input" value="${filterDate}" class="w-full py-2 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 text-slate-800" />
+        <label class="block text-[11px] font-semibold text-slate-600 mb-1">${escapeHtml(label)}</label>
+        <input type="date" id="report-date-input" value="${escapeHtml(filterDate)}" class="w-full py-2 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 text-slate-800" />
       </div>
     `;
 
     const monthField = () => `
       <div>
         <label class="block text-[11px] font-semibold text-slate-600 mb-1">Month</label>
-        <input type="month" id="report-month-input" value="${filterMonth}" class="w-full py-2 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 text-slate-800" />
+        <input type="month" id="report-month-input" value="${escapeHtml(filterMonth)}" class="w-full py-2 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 text-slate-800" />
       </div>
     `;
 
     const startDateField = () => `
       <div>
         <label class="block text-[11px] font-semibold text-slate-600 mb-1">Start Date</label>
-        <input type="date" id="report-start-date" value="${filterStartDate}" class="w-full py-2 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 text-slate-800" />
+        <input type="date" id="report-start-date" value="${escapeHtml(filterStartDate)}" class="w-full py-2 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 text-slate-800" />
       </div>
     `;
 
     const endDateField = () => `
       <div>
         <label class="block text-[11px] font-semibold text-slate-600 mb-1">End Date</label>
-        <input type="date" id="report-end-date" value="${filterEndDate}" class="w-full py-2 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 text-slate-800" />
+        <input type="date" id="report-end-date" value="${escapeHtml(filterEndDate)}" class="w-full py-2 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 text-slate-800" />
       </div>
     `;
 
@@ -638,18 +640,15 @@ export const ReportsView = {
         fields.push(studentSearchField());
         fields.push(classField(true));
         fields.push(yearField(true));
-        fields.push(termField(true));
         fields.push(examTypeField(true));
         fields.push(subjectField());
       } else if (sub === 'individual') {
         fields.push(studentSelectField(true));
         fields.push(yearField(true));
-        fields.push(termField(true));
         fields.push(examTypeField(true));
       } else {
         fields.push(classField(true));
         fields.push(yearField(false, settings.academicYear));
-        fields.push(termField(false, settings.currentTerm));
         if (sub === 'subject' || sub === 'class-summary') {
           fields.push(examTypeField(true));
         }
@@ -666,7 +665,6 @@ export const ReportsView = {
         fields.push(studentSearchField());
       }
       fields.push(yearField(false, settings.academicYear));
-      fields.push(termField(false, settings.currentTerm));
     } else if (cat === 'promotion') {
       if (sub === 'individual') {
         fields.push(studentSelectField(true));
@@ -774,23 +772,23 @@ export const ReportsView = {
           <div class="p-4 rounded-xl border border-blue-200 bg-slate-50/80 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs avoid-page-break">
             <div>
               <span class="text-[10px] font-bold uppercase text-slate-400 block">Student Profile</span>
-              <p class="font-bold text-blue-900 mt-0.5">${selectedStudent.fullName}</p>
-              <span class="font-mono text-[11px] text-blue-700">${selectedStudent.id}</span>
+              <p class="font-bold text-blue-900 mt-0.5">${escapeHtml(selectedStudent.fullName)}</p>
+              <span class="font-mono text-[11px] text-blue-700">${escapeHtml(selectedStudent.admissionNumber || selectedStudent.id)}</span>
             </div>
             <div>
               <span class="text-[10px] font-bold uppercase text-slate-400 block">Assigned Class</span>
-              <p class="font-semibold text-slate-900 mt-0.5">${stuClass ? `${stuClass.name} (Sec ${stuClass.section})` : 'Unassigned'}</p>
-              <span class="text-[11px] text-slate-500">Gender: ${selectedStudent.gender || '—'}</span>
+              <p class="font-semibold text-slate-900 mt-0.5">${stuClass ? `${escapeHtml(stuClass.name)} (Sec ${escapeHtml(stuClass.section)})` : 'Unassigned'}</p>
+              <span class="text-[11px] text-slate-500">Gender: ${escapeHtml(selectedStudent.gender || '—')}</span>
             </div>
             <div>
               <span class="text-[10px] font-bold uppercase text-slate-400 block">Guardian Contact</span>
-              <p class="font-mono font-semibold text-slate-900 mt-0.5">${selectedStudent.parentPhone || '—'}</p>
-              <span class="text-[11px] text-slate-500">Registered: ${selectedStudent.registrationDate || '—'}</span>
+              <p class="font-mono font-semibold text-slate-900 mt-0.5">${escapeHtml(selectedStudent.parentPhone || '—')}</p>
+              <span class="text-[11px] text-slate-500">Registered: ${escapeHtml(selectedStudent.registrationDate || '—')}</span>
             </div>
             <div>
               <span class="text-[10px] font-bold uppercase text-slate-400 block">Attendance Standing</span>
               <p class="font-bold text-emerald-700 mt-0.5 tabular-nums">${stuAttRate}% (${stuPresent}/${stuAtt.length || 0})</p>
-              <span class="text-[11px] text-slate-500">DOB: ${selectedStudent.dateOfBirth || '—'}</span>
+              <span class="text-[11px] text-slate-500">DOB: ${escapeHtml(selectedStudent.dateOfBirth || '—')}</span>
             </div>
           </div>
         `;
@@ -800,12 +798,12 @@ export const ReportsView = {
           <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs avoid-page-break">
             <div class="p-3 rounded-lg border border-blue-200 bg-blue-50/50">
               <span class="text-[10px] font-bold uppercase text-blue-700 block">Selected Class</span>
-              <span class="text-sm font-bold text-blue-900">${currentClass ? `${currentClass.name}` : (isAdmin ? 'All Classes' : 'Assigned Classes')}</span>
-              ${currentClass ? `<span class="block text-[11px] text-slate-500">Section ${currentClass.section} · Room ${currentClass.room || '101'}</span>` : ''}
+              <span class="text-sm font-bold text-blue-900">${escapeHtml(currentClass ? currentClass.name : (isAdmin ? 'All Classes' : 'Assigned Classes'))}</span>
+              ${currentClass ? `<span class="block text-[11px] text-slate-500">Section ${escapeHtml(currentClass.section)} · Room ${escapeHtml(currentClass.room || '101')}</span>` : ''}
             </div>
             <div class="p-3 rounded-lg border border-slate-200 bg-slate-50">
               <span class="text-[10px] font-bold uppercase text-slate-500 block">Homeroom Teacher</span>
-              <span class="text-sm font-bold text-slate-900 truncate block">${clsTeacher ? clsTeacher.fullName : 'Multiple / Assigned'}</span>
+              <span class="text-sm font-bold text-slate-900 truncate block">${escapeHtml(clsTeacher ? clsTeacher.fullName : 'Multiple / Assigned')}</span>
             </div>
             <div class="p-3 rounded-lg border border-slate-200 bg-slate-50">
               <span class="text-[10px] font-bold uppercase text-slate-500 block">Enrolled Count</span>
@@ -843,8 +841,8 @@ export const ReportsView = {
       const rows = filtered.map(s => {
         const cls = classes.find(c => c.id === s.classId);
         return [
-          `<span class="font-mono text-blue-700">${s.id}</span>`,
-          `<span class="font-semibold text-slate-900">${s.fullName}</span>`,
+          styledSpan('font-mono text-blue-700', s.admissionNumber || s.id),
+          styledSpan('font-semibold text-slate-900', s.fullName),
           cls ? cls.name : '—',
           s.gender || '—',
           s.dateOfBirth || '—'
@@ -947,6 +945,7 @@ export const ReportsView = {
             const c = classes.find(cls => cls.id === a.classId);
             studentMap.set(a.studentId, {
               studentId: a.studentId,
+              admissionNumber: s ? (s.admissionNumber || s.id) : a.studentId,
               studentName: s ? s.fullName : a.studentId,
               className: c ? c.name : '—',
               present: 0,
@@ -964,6 +963,28 @@ export const ReportsView = {
 
         const summaryList = Array.from(studentMap.values()).sort((a, b) => a.className.localeCompare(b.className) || a.studentName.localeCompare(b.studentName));
         const overallRate = attendance.length > 0 ? Math.round(((presentCount + excusedCount) / attendance.length) * 100) : 0;
+        const schoolDaysCount = new Set(attendance.map(a => a.date)).size;
+
+        const monthlySummaryCardsHtml = `
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs avoid-page-break">
+            <div class="p-3 rounded-lg border border-slate-200 bg-slate-50">
+              <span class="text-[10px] font-bold uppercase text-slate-500 block">School Days with Attendance</span>
+              <span class="text-lg font-bold text-blue-900 tabular-nums">${schoolDaysCount}</span>
+            </div>
+            <div class="p-3 rounded-lg border border-emerald-200 bg-emerald-50/60">
+              <span class="text-[10px] font-bold uppercase text-emerald-700 block">Present Entries</span>
+              <span class="text-lg font-bold text-emerald-800 tabular-nums">${presentCount}</span>
+            </div>
+            <div class="p-3 rounded-lg border border-rose-200 bg-rose-50/60">
+              <span class="text-[10px] font-bold uppercase text-rose-700 block">Absent Entries</span>
+              <span class="text-lg font-bold text-rose-800 tabular-nums">${absentCount}</span>
+            </div>
+            <div class="p-3 rounded-lg border border-amber-200 bg-amber-50/60">
+              <span class="text-[10px] font-bold uppercase text-amber-800 block">Excused Entries</span>
+              <span class="text-lg font-bold text-amber-900 tabular-nums">${excusedCount}</span>
+            </div>
+          </div>
+        `;
 
         return {
           reportCode: 'RPT-ATT-02',
@@ -974,17 +995,19 @@ export const ReportsView = {
           filterDescription: `${currentClass ? currentClass.name : (isAdmin ? 'All Classes' : 'Assigned Classes')} · Month: ${filterMonth}`,
           filterPills: [
             { label: 'Class', value: currentClass ? currentClass.name : (isAdmin ? 'All Classes' : 'Assigned Classes') },
-            { label: 'Billing/Calendar Month', value: filterMonth },
+            { label: 'Month', value: filterMonth },
+            { label: 'School Days Recorded', value: `${schoolDaysCount} Day${schoolDaysCount === 1 ? '' : 's'}` },
             { label: 'Overall Attendance Rate', value: `${overallRate}%` }
           ],
-          summaryCardsHtml,
+          summaryCardsHtml: monthlySummaryCardsHtml,
           summaryItems: [
+            { label: 'School Days', value: schoolDaysCount },
             { label: 'Present', value: presentCount },
             { label: 'Absent', value: absentCount },
             { label: 'Excused', value: excusedCount }
           ],
           headers: [
-            { label: 'Student ID', align: 'left' },
+            { label: 'Student Admission Number', align: 'left' },
             { label: 'Student Name', align: 'left' },
             { label: 'Class', align: 'left' },
             { label: 'Present', align: 'right', numeric: true },
@@ -996,26 +1019,119 @@ export const ReportsView = {
           rows: summaryList.map(item => {
             const rate = item.total > 0 ? Math.round(((item.present + item.excused) / item.total) * 100) : 0;
             return [
-              `<span class="font-mono text-blue-700">${item.studentId}</span>`,
-              `<span class="font-semibold text-slate-900">${item.studentName}</span>`,
+              styledSpan('font-mono text-blue-700', item.admissionNumber),
+              styledSpan('font-semibold text-slate-900', item.studentName),
               item.className,
-              `<span class="font-semibold text-emerald-700">${item.present}</span>`,
-              `<span class="font-semibold text-rose-700">${item.absent}</span>`,
-              `<span class="font-semibold text-amber-800">${item.excused}</span>`,
+              styledSpan('font-semibold text-emerald-700', item.present),
+              styledSpan('font-semibold text-rose-700', item.absent),
+              styledSpan('font-semibold text-amber-800', item.excused),
               item.total,
-              `<span class="font-bold text-blue-900">${rate}%</span>`
+              styledSpan('font-bold text-blue-900', `${rate}%`)
             ];
           }),
           exportRows: summaryList.map(item => {
             const rate = item.total > 0 ? Math.round(((item.present + item.excused) / item.total) * 100) : 0;
-            return [item.studentId, item.studentName, item.className, item.present, item.absent, item.excused, item.total, `${rate}%`];
+            return [item.admissionNumber, item.studentName, item.className, item.present, item.absent, item.excused, item.total, `${rate}%`];
           }),
           totals: ['Totals', `${summaryList.length} students`, '', presentCount, absentCount, excusedCount, attendance.length, `${overallRate}%`]
         };
       }
 
-      // Class Attendance Summary (grouped per class)
+      // Class Attendance Summary
       if (selectedSubReport === 'class') {
+        const periodDesc = `${filterStartDate || 'All Dates'} to ${filterEndDate || 'Present'}`;
+        const overallRate = attendance.length > 0 ? Math.round(((presentCount + excusedCount) / attendance.length) * 100) : 0;
+
+        // If a specific class is selected, show individual student statistics for that class
+        if (filterClassId && currentClass) {
+          const classStudents = Data.getStudentsByClass(filterClassId);
+          const studentMap = new Map();
+          classStudents.forEach(st => {
+            studentMap.set(st.id, {
+              studentId: st.id,
+              admissionNumber: st.admissionNumber || st.id,
+              studentName: st.fullName,
+              className: currentClass.name,
+              present: 0,
+              absent: 0,
+              excused: 0,
+              total: 0
+            });
+          });
+
+          attendance.forEach(a => {
+            if (!studentMap.has(a.studentId)) {
+              const st = Data.getStudentById(a.studentId);
+              studentMap.set(a.studentId, {
+                studentId: a.studentId,
+                admissionNumber: st ? (st.admissionNumber || st.id) : a.studentId,
+                studentName: st ? st.fullName : a.studentId,
+                className: currentClass.name,
+                present: 0,
+                absent: 0,
+                excused: 0,
+                total: 0
+              });
+            }
+            const entry = studentMap.get(a.studentId);
+            if (a.status === 'Present') entry.present += 1;
+            else if (a.status === 'Excused') entry.excused += 1;
+            else entry.absent += 1;
+            entry.total += 1;
+          });
+
+          const summaryList = Array.from(studentMap.values()).sort((a, b) => a.studentName.localeCompare(b.studentName));
+
+          return {
+            reportCode: 'RPT-ATT-04',
+            categoryBadge: 'ATTENDANCE REPORT · CLASS SUMMARY',
+            printOrientation: 'landscape',
+            title: `Class Attendance Summary — ${currentClass.name}`,
+            academicPeriod: periodDesc,
+            filterDescription: `${currentClass.name} · ${periodDesc}`,
+            filterPills: [
+              { label: 'Class', value: currentClass.name },
+              { label: 'Date Range', value: periodDesc },
+              { label: 'Overall Class Attendance Rate', value: `${overallRate}%` }
+            ],
+            summaryCardsHtml,
+            summaryItems: [
+              { label: 'Present', value: presentCount },
+              { label: 'Absent', value: absentCount },
+              { label: 'Excused', value: excusedCount }
+            ],
+            headers: [
+              { label: 'Student Admission Number', align: 'left' },
+              { label: 'Student Name', align: 'left' },
+              { label: 'Class', align: 'left' },
+              { label: 'Present', align: 'right', numeric: true },
+              { label: 'Absent', align: 'right', numeric: true },
+              { label: 'Excused', align: 'right', numeric: true },
+              { label: 'Total Sessions', align: 'right', numeric: true },
+              { label: 'Attendance Rate', align: 'right', numeric: true }
+            ],
+            rows: summaryList.map(item => {
+              const rate = item.total > 0 ? Math.round(((item.present + item.excused) / item.total) * 100) : 0;
+              return [
+                styledSpan('font-mono text-blue-700', item.admissionNumber),
+                styledSpan('font-semibold text-slate-900', item.studentName),
+                item.className,
+                styledSpan('font-semibold text-emerald-700', item.present),
+                styledSpan('font-semibold text-rose-700', item.absent),
+                styledSpan('font-semibold text-amber-800', item.excused),
+                item.total,
+                styledSpan('font-bold text-blue-900', `${rate}%`)
+              ];
+            }),
+            exportRows: summaryList.map(item => {
+              const rate = item.total > 0 ? Math.round(((item.present + item.excused) / item.total) * 100) : 0;
+              return [item.admissionNumber, item.studentName, item.className, item.present, item.absent, item.excused, item.total, `${rate}%`];
+            }),
+            totals: ['Totals', `${summaryList.length} students`, '', presentCount, absentCount, excusedCount, attendance.length, `${overallRate}%`]
+          };
+        }
+
+        // When all classes are selected, group by class
         const classMap = new Map();
         attendance.forEach(a => {
           if (!classMap.has(a.classId)) {
@@ -1038,8 +1154,6 @@ export const ReportsView = {
         });
 
         const summaryList = Array.from(classMap.values()).sort((a, b) => a.className.localeCompare(b.className));
-        const overallRate = attendance.length > 0 ? Math.round(((presentCount + excusedCount) / attendance.length) * 100) : 0;
-        const periodDesc = `${filterStartDate || 'All'} to ${filterEndDate || 'Present'}`;
 
         return {
           reportCode: 'RPT-ATT-04',
@@ -1047,9 +1161,9 @@ export const ReportsView = {
           printOrientation: 'portrait',
           title: 'Class Attendance Summary',
           academicPeriod: periodDesc,
-          filterDescription: `${currentClass ? currentClass.name : (isAdmin ? 'All Classes' : 'Assigned Classes')} · ${periodDesc}`,
+          filterDescription: `${isAdmin ? 'All Classes' : 'Assigned Classes'} · ${periodDesc}`,
           filterPills: [
-            { label: 'Class', value: currentClass ? currentClass.name : (isAdmin ? 'All Classes' : 'Assigned Classes') },
+            { label: 'Class', value: isAdmin ? 'All Classes' : 'Assigned Classes' },
             { label: 'Date Range', value: periodDesc },
             { label: 'Overall Rate', value: `${overallRate}%` }
           ],
@@ -1071,13 +1185,13 @@ export const ReportsView = {
           rows: summaryList.map(item => {
             const rate = item.total > 0 ? Math.round(((item.present + item.excused) / item.total) * 100) : 0;
             return [
-              `<span class="font-semibold text-slate-900">${item.className}</span>`,
+              styledSpan('font-semibold text-slate-900', item.className),
               item.studentIds.size,
-              `<span class="font-semibold text-emerald-700">${item.present}</span>`,
-              `<span class="font-semibold text-rose-700">${item.absent}</span>`,
-              `<span class="font-semibold text-amber-800">${item.excused}</span>`,
+              styledSpan('font-semibold text-emerald-700', item.present),
+              styledSpan('font-semibold text-rose-700', item.absent),
+              styledSpan('font-semibold text-amber-800', item.excused),
               item.total,
-              `<span class="font-bold text-blue-900">${rate}%</span>`
+              styledSpan('font-bold text-blue-900', `${rate}%`)
             ];
           }),
           exportRows: summaryList.map(item => {
@@ -1092,9 +1206,10 @@ export const ReportsView = {
       const rows = attendance.map(a => {
         const s = Data.getStudentById(a.studentId);
         const c = classes.find(cls => cls.id === a.classId);
+        const admNo = s ? (s.admissionNumber || s.id) : a.studentId;
         return [
-          `<span class="font-mono text-blue-700">${a.studentId}</span>`,
-          `<span class="font-semibold text-slate-900">${s ? s.fullName : '—'}</span>`,
+          styledSpan('font-mono text-blue-700', admNo),
+          styledSpan('font-semibold text-slate-900', s ? s.fullName : '—'),
           c ? c.name : '—',
           a.date || '—',
           renderAttendanceStatusBadge(a.status)
@@ -1104,12 +1219,13 @@ export const ReportsView = {
       const exportRows = attendance.map(a => {
         const s = Data.getStudentById(a.studentId);
         const c = classes.find(cls => cls.id === a.classId);
-        return [a.studentId, s ? s.fullName : '—', c ? c.name : '—', a.date || '—', a.status];
+        const admNo = s ? (s.admissionNumber || s.id) : a.studentId;
+        return [admNo, s ? s.fullName : '—', c ? c.name : '—', a.date || '—', a.status];
       });
 
       const periodDesc = selectedSubReport === 'daily'
         ? `Date: ${filterDate}`
-        : `${filterStartDate || 'All'} to ${filterEndDate || 'Present'}`;
+        : `${filterStartDate || 'All Dates'} to ${filterEndDate || 'Present'}`;
       const overallAttRate = attendance.length > 0 ? Math.round(((presentCount + excusedCount) / attendance.length) * 100) : 0;
       const stuClsObj = selectedStudent ? classes.find(c => c.id === selectedStudent.classId) : null;
 
@@ -1120,11 +1236,11 @@ export const ReportsView = {
         title: selectedSubReport === 'individual' ? 'Student Attendance History' : 'Daily Attendance Report',
         academicPeriod: periodDesc,
         filterDescription: selectedSubReport === 'individual' && selectedStudent
-          ? `${selectedStudent.fullName} (${selectedStudent.id}) · ${periodDesc}`
+          ? `${selectedStudent.fullName} (${selectedStudent.admissionNumber || selectedStudent.id}) · ${periodDesc}`
           : `${currentClass ? currentClass.name : (isAdmin ? 'All Classes' : 'Assigned Classes')} · ${periodDesc}`,
         filterPills: selectedSubReport === 'individual' && selectedStudent
           ? [
-              { label: 'Student', value: `${selectedStudent.fullName} (${selectedStudent.id})` },
+              { label: 'Student', value: `${selectedStudent.fullName} (${selectedStudent.admissionNumber || selectedStudent.id})` },
               { label: 'Class', value: stuClsObj ? stuClsObj.name : '—' },
               { label: 'Date Range', value: periodDesc },
               { label: 'Attendance Rate', value: `${overallAttRate}%` }
@@ -1141,7 +1257,7 @@ export const ReportsView = {
           { label: 'Excused', value: excusedCount }
         ],
         headers: [
-          { label: 'Student ID', align: 'left' },
+          { label: 'Student Admission Number', align: 'left' },
           { label: 'Student Name', align: 'left' },
           { label: 'Class', align: 'left' },
           { label: 'Attendance Date', align: 'center', numeric: true },
@@ -1149,7 +1265,7 @@ export const ReportsView = {
         ],
         rows,
         exportRows,
-        totals: ['Totals', `${attendance.length} entries`, `Present: ${presentCount}`, `Absent: ${absentCount}`, `Excused: ${excusedCount}`]
+        totals: ['Totals', `${attendance.length} records`, '', `Rate: ${overallAttRate}%`, `P: ${presentCount} · A: ${absentCount} · E: ${excusedCount}`]
       };
     }
 
@@ -1183,17 +1299,17 @@ export const ReportsView = {
         records.forEach(r => {
           r.subjectRows.forEach(sr => {
             rows.push([
-              `<span class="font-mono text-blue-700">${r.studentId}</span>`,
-              `<span class="font-semibold text-slate-900">${r.studentName}</span>`,
+              styledSpan('font-mono text-blue-700', r.studentId),
+              styledSpan('font-semibold text-slate-900', r.studentName),
               r.historicalClassName,
               r.academicYear,
               r.term,
-              r.examType,
+              r.examType === 'Other' && r.examName ? r.examName : r.examType,
               sr.subjectName,
-              sr.score !== null ? `<span class="font-semibold text-slate-900">${sr.score}</span>` : '<span class="text-slate-400">—</span>',
+              sr.score !== null ? styledSpan('font-semibold text-slate-900', sr.score) : styledSpan('text-slate-400', '—'),
               sr.maxMarks,
-              `<span class="font-bold text-blue-900">${r.totalMarks}</span>`,
-              !filterSubjectId && r.position ? renderPositionBadge(r.position) : '<span class="text-slate-400">—</span>'
+              styledSpan('font-bold text-blue-900', r.totalMarks),
+              !filterSubjectId && r.position ? renderPositionBadge(r.position) : styledSpan('text-slate-400', '—')
             ]);
             exportRows.push([
               r.studentId,
@@ -1201,7 +1317,7 @@ export const ReportsView = {
               r.historicalClassName,
               r.academicYear,
               r.term,
-              r.examType,
+              r.examType === 'Other' && r.examName ? r.examName : r.examType,
               sr.subjectName,
               sr.score !== null ? sr.score : '—',
               sr.maxMarks,
@@ -1251,7 +1367,7 @@ export const ReportsView = {
               </div>
               <div class="p-3 rounded-lg border border-amber-200 bg-amber-50/50">
                 <span class="text-[10px] font-bold uppercase text-amber-800 block">Archive Scope</span>
-                <span class="text-sm font-bold text-amber-900">${filterAcademicYear || 'Multi-Year Archive'}</span>
+                <span class="text-sm font-bold text-amber-900">${escapeHtml(filterAcademicYear || 'Multi-Year Archive')}</span>
               </div>
             </div>
           `,
@@ -1300,18 +1416,18 @@ export const ReportsView = {
         const rows = records.map(r => {
           const gradedCount = r.subjectRows.filter(sr => sr.score !== null).length;
           return [
-            `<span class="font-mono text-blue-700">${r.studentId}</span>`,
-            `<span class="font-semibold text-slate-900">${r.studentName}</span>`,
+            styledSpan('font-mono text-blue-700', r.studentId),
+            styledSpan('font-semibold text-slate-900', r.studentName),
             r.historicalClassName,
-            r.examType,
+            r.examType === 'Other' && r.examName ? r.examName : r.examType,
             `${gradedCount} / ${r.subjectRows.length}`,
-            `<span class="font-bold text-blue-900">${r.totalMarks}</span>`,
+            styledSpan('font-bold text-blue-900', r.totalMarks),
             r.maxPossibleTotal + (r.activityScore !== null ? 20 : 0)
           ];
         });
         const exportRows = records.map(r => {
           const gradedCount = r.subjectRows.filter(sr => sr.score !== null).length;
-          return [r.studentId, r.studentName, r.historicalClassName, r.examType, `${gradedCount}/${r.subjectRows.length}`, r.totalMarks, r.maxPossibleTotal + (r.activityScore !== null ? 20 : 0)];
+          return [r.studentId, r.studentName, r.historicalClassName, r.examType === 'Other' && r.examName ? r.examName : r.examType, `${gradedCount}/${r.subjectRows.length}`, r.totalMarks, r.maxPossibleTotal + (r.activityScore !== null ? 20 : 0)];
         });
         const avgTotal = records.length > 0 ? (records.reduce((s, r) => s + (parseFloat(r.totalMarks) || 0), 0) / records.length).toFixed(1) : '0.0';
         const topTotal = records.length > 0 ? Math.max(...records.map(r => parseFloat(r.totalMarks) || 0)) : 0;
@@ -1367,7 +1483,7 @@ export const ReportsView = {
             studentId: r.studentId,
             studentName: r.studentName,
             className: r.historicalClassName,
-            examType: r.examType,
+            examType: r.examType === 'Other' && r.examName ? r.examName : r.examType,
             subjectName: sr.subjectName,
             marksObtained: sr.score !== null && !isNaN(sr.score) ? sr.score : null,
             maxMarks: sr.maxMarks,
@@ -1407,12 +1523,12 @@ export const ReportsView = {
           <div class="p-4 rounded-xl border border-blue-200 bg-slate-50/80 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs avoid-page-break">
             <div>
               <span class="text-[10px] font-bold uppercase text-slate-400 block">Student</span>
-              <p class="font-bold text-blue-900 mt-0.5">${selectedStudent.fullName}</p>
-              <span class="font-mono text-[11px] text-blue-700">${selectedStudent.id}</span>
+              <p class="font-bold text-blue-900 mt-0.5">${escapeHtml(selectedStudent.fullName)}</p>
+              <span class="font-mono text-[11px] text-blue-700">${escapeHtml(selectedStudent.id)}</span>
             </div>
             <div>
               <span class="text-[10px] font-bold uppercase text-slate-400 block">Class</span>
-              <p class="font-semibold text-slate-900 mt-0.5">${stuClsObj ? stuClsObj.name : '—'}</p>
+              <p class="font-semibold text-slate-900 mt-0.5">${escapeHtml(stuClsObj ? stuClsObj.name : '—')}</p>
             </div>
             <div>
               <span class="text-[10px] font-bold uppercase text-slate-400 block">Exam Entries Graded</span>
@@ -1444,14 +1560,14 @@ export const ReportsView = {
       }
 
       const rows = flatRows.map(item => [
-        `<span class="font-mono text-blue-700">${item.studentId}</span>`,
-        `<span class="font-semibold text-slate-900">${item.studentName}</span>`,
+        styledSpan('font-mono text-blue-700', item.studentId),
+        styledSpan('font-semibold text-slate-900', item.studentName),
         item.className,
         item.examType,
         item.subjectName,
-        item.marksObtained !== null ? `<span class="font-semibold text-slate-900">${item.marksObtained}</span>` : '<span class="text-slate-400">—</span>',
+        item.marksObtained !== null ? styledSpan('font-semibold text-slate-900', item.marksObtained) : styledSpan('text-slate-400', '—'),
         item.maxMarks,
-        `<span class="font-bold text-blue-900">${item.totalMarks}</span>`
+        styledSpan('font-bold text-blue-900', item.totalMarks)
       ]);
 
       const exportRows = flatRows.map(item => [
@@ -1534,13 +1650,13 @@ export const ReportsView = {
           const displayComb = r.hasScores ? r.combinedTotal : '—';
 
           rows.push([
-            r.position ? renderPositionBadge(r.position) : '<span class="text-slate-400">—</span>',
-            `<span class="font-mono text-blue-700">${r.studentId}</span>`,
-            `<span class="font-semibold text-slate-900">${r.studentName}</span>`,
+            r.position ? renderPositionBadge(r.position) : styledSpan('text-slate-400', '—'),
+            styledSpan('font-mono text-blue-700', r.studentId),
+            styledSpan('font-semibold text-slate-900', r.studentName),
             cls.name,
-            displayMid !== '—' ? displayMid : '<span class="text-slate-400">—</span>',
-            displayFin !== '—' ? displayFin : '<span class="text-slate-400">—</span>',
-            displayComb !== '—' ? `<span class="font-bold text-blue-900">${displayComb}</span>` : '<span class="text-slate-400">—</span>'
+            displayMid !== '—' ? displayMid : styledSpan('text-slate-400', '—'),
+            displayFin !== '—' ? displayFin : styledSpan('text-slate-400', '—'),
+            displayComb !== '—' ? styledSpan('font-bold text-blue-900', displayComb) : styledSpan('text-slate-400', '—')
           ]);
 
           exportRows.push([
@@ -1586,8 +1702,8 @@ export const ReportsView = {
           <div class="p-4 rounded-xl border border-blue-200 bg-slate-50/80 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs avoid-page-break">
             <div>
               <span class="text-[10px] font-bold uppercase text-slate-400 block">Student</span>
-              <p class="font-bold text-blue-900 mt-0.5">${resItem.studentName}</p>
-              <span class="font-mono text-[11px] text-blue-700">${resItem.studentId} · ${resItem.className}</span>
+              <p class="font-bold text-blue-900 mt-0.5">${escapeHtml(resItem.studentName)}</p>
+              <span class="font-mono text-[11px] text-blue-700">${escapeHtml(resItem.studentId)} · ${escapeHtml(resItem.className)}</span>
             </div>
             <div>
               <span class="text-[10px] font-bold uppercase text-slate-400 block">Midterm Total</span>
@@ -1616,7 +1732,7 @@ export const ReportsView = {
             </div>
             <div class="p-3 rounded-lg border border-amber-200 bg-amber-50/50">
               <span class="text-[10px] font-bold uppercase text-amber-800 block">${topStudent ? 'Top Performer (#1)' : 'Evaluation Scope'}</span>
-              <span class="text-sm font-bold text-amber-900 truncate block">${topStudent ? `${topStudent.studentName} (${topStudent.combinedTotal} pts)` : (isAdmin ? 'Midterm + Final' : 'Assigned Subjects Only')}</span>
+              <span class="text-sm font-bold text-amber-900 truncate block">${topStudent ? `${escapeHtml(topStudent.studentName)} (${escapeHtml(topStudent.combinedTotal)} pts)` : (isAdmin ? 'Midterm + Final' : 'Assigned Subjects Only')}</span>
             </div>
           </div>
         `;
@@ -1721,9 +1837,9 @@ export const ReportsView = {
           ],
           rows: summaryList.map(item => [
             item.previousClass,
-            `<span class="font-semibold text-blue-900">${item.newClass}</span>`,
+            styledSpan('font-semibold text-blue-900', item.newClass),
             item.academicYear,
-            `<span class="font-bold text-emerald-700">${item.count}</span>`,
+            styledSpan('font-bold text-emerald-700', item.count),
             item.latestDate || '—'
           ]),
           exportRows: summaryList.map(item => [item.previousClass, item.newClass, item.academicYear, item.count, item.latestDate || '—']),
@@ -1736,10 +1852,10 @@ export const ReportsView = {
         const prev = classes.find(c => c.id === p.previousClassId);
         const next = classes.find(c => c.id === p.newClassId);
         return [
-          `<span class="font-mono text-blue-700">${p.studentId}</span>`,
-          `<span class="font-semibold text-slate-900">${s ? s.fullName : '—'}</span>`,
+          styledSpan('font-mono text-blue-700', p.studentId),
+          styledSpan('font-semibold text-slate-900', s ? s.fullName : '—'),
           prev ? prev.name : p.previousClassId,
-          `<span class="font-semibold text-blue-900">${next ? next.name : p.newClassId}</span>`,
+          styledSpan('font-semibold text-blue-900', next ? next.name : p.newClassId),
           p.academicYear || '—',
           p.promotedDate || '—',
           p.promotedBy || 'Admin'
@@ -1797,13 +1913,13 @@ export const ReportsView = {
           const c = s ? classes.find(cls => cls.id === s.classId) : null;
           return [
             p.paymentDate || '—',
-            `<span class="font-mono text-slate-600">${p.transactionRef || '—'}</span>`,
-            `<span class="font-mono text-blue-700">${p.studentId}</span>`,
-            `<span class="font-semibold text-slate-900">${s ? s.fullName : '—'}</span>`,
+            styledSpan('font-mono text-slate-600', p.transactionRef || '—'),
+            styledSpan('font-mono text-blue-700', p.studentId),
+            styledSpan('font-semibold text-slate-900', s ? s.fullName : '—'),
             c ? c.name : '—',
             p.feeCategory || '—',
             p.paymentMethod || 'Cash',
-            `<span class="font-bold text-emerald-700">${currency}${parseFloat(p.amountPaid || 0).toFixed(2)}</span>`
+            styledSpan('font-bold text-emerald-700', `${currency}${parseFloat(p.amountPaid || 0).toFixed(2)}`)
           ];
         });
 
@@ -1843,7 +1959,7 @@ export const ReportsView = {
               </div>
               <div class="p-3 rounded-lg border border-emerald-200 bg-emerald-50/50">
                 <span class="text-[10px] font-bold uppercase text-emerald-700 block">Total Amount Paid</span>
-                <span class="text-lg font-bold text-emerald-800 tabular-nums">${currency}${totalPaid.toFixed(2)}</span>
+                <span class="text-lg font-bold text-emerald-800 tabular-nums">${escapeHtml(currency)}${totalPaid.toFixed(2)}</span>
               </div>
             </div>
           `,
@@ -1932,27 +2048,27 @@ export const ReportsView = {
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs avoid-page-break">
           <div class="p-3 rounded-lg border border-slate-200 bg-slate-50">
             <span class="text-[10px] font-bold uppercase text-slate-500 block">Total Amount Due</span>
-            <span class="text-lg font-bold text-blue-900 tabular-nums">${currency}${totalDue.toFixed(2)}</span>
+            <span class="text-lg font-bold text-blue-900 tabular-nums">${escapeHtml(currency)}${totalDue.toFixed(2)}</span>
           </div>
           <div class="p-3 rounded-lg border border-emerald-200 bg-emerald-50/60">
             <span class="text-[10px] font-bold uppercase text-emerald-700 block">Total Amount Paid</span>
-            <span class="text-lg font-bold text-emerald-800 tabular-nums">${currency}${totalPaid.toFixed(2)}</span>
+            <span class="text-lg font-bold text-emerald-800 tabular-nums">${escapeHtml(currency)}${totalPaid.toFixed(2)}</span>
           </div>
           <div class="p-3 rounded-lg border border-rose-200 bg-rose-50/60">
             <span class="text-[10px] font-bold uppercase text-rose-700 block">Total Outstanding Balance</span>
-            <span class="text-lg font-bold text-rose-800 tabular-nums">${currency}${totalBal.toFixed(2)}</span>
+            <span class="text-lg font-bold text-rose-800 tabular-nums">${escapeHtml(currency)}${totalBal.toFixed(2)}</span>
           </div>
         </div>
       `;
 
       const rows = items.map(i => [
-        `<span class="font-mono text-blue-700">${i.studentId}</span>`,
-        `<span class="font-semibold text-slate-900">${i.studentName}</span>`,
+        styledSpan('font-mono text-blue-700', i.studentId),
+        styledSpan('font-semibold text-slate-900', i.studentName),
         i.className,
         i.feeCategory,
         `${currency}${i.amountDue.toFixed(2)}`,
-        `<span class="font-semibold text-emerald-700">${currency}${i.amountPaid.toFixed(2)}</span>`,
-        `<span class="font-semibold ${i.outstandingBalance > 0 ? 'text-rose-700' : 'text-slate-600'}">${currency}${i.outstandingBalance.toFixed(2)}</span>`,
+        styledSpan('font-semibold text-emerald-700', `${currency}${i.amountPaid.toFixed(2)}`),
+        styledSpan(`font-semibold ${i.outstandingBalance > 0 ? 'text-rose-700' : 'text-slate-600'}`, `${currency}${i.outstandingBalance.toFixed(2)}`),
         renderPaymentStatusBadge(i.status)
       ]);
 
@@ -2065,15 +2181,15 @@ export const ReportsView = {
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs avoid-page-break">
             <div class="p-3 bg-blue-50/70 border border-blue-200 rounded-lg">
               <span class="text-[10px] font-bold text-blue-800 uppercase block">Student Fee Collections</span>
-              <span class="text-base font-extrabold text-blue-900 tabular-nums">${currency}${overview.studentFeeCollections.toFixed(2)}</span>
+              <span class="text-base font-extrabold text-blue-900 tabular-nums">${escapeHtml(currency)}${overview.studentFeeCollections.toFixed(2)}</span>
             </div>
             <div class="p-3 bg-emerald-50/60 border border-emerald-200 rounded-lg">
               <span class="text-[10px] font-bold text-emerald-700 uppercase block">Other Income</span>
-              <span class="text-base font-extrabold text-emerald-800 tabular-nums">${currency}${overview.otherIncome.toFixed(2)}</span>
+              <span class="text-base font-extrabold text-emerald-800 tabular-nums">${escapeHtml(currency)}${overview.otherIncome.toFixed(2)}</span>
             </div>
             <div class="p-3 bg-slate-50 border border-slate-200 rounded-lg">
               <span class="text-[10px] font-bold text-slate-600 uppercase block">Total Income</span>
-              <span class="text-base font-extrabold text-emerald-700 tabular-nums">${currency}${overview.totalIncome.toFixed(2)}</span>
+              <span class="text-base font-extrabold text-emerald-700 tabular-nums">${escapeHtml(currency)}${overview.totalIncome.toFixed(2)}</span>
             </div>
           </div>
         `;
@@ -2106,10 +2222,10 @@ export const ReportsView = {
           ],
           rows: incomeRows.map(t => [
             t.date || '—',
-            `<span class="font-semibold ${t.amount < 0 ? 'text-rose-700' : 'text-blue-800'}">${t.source}</span>`,
+            styledSpan(`font-semibold ${t.amount < 0 ? 'text-rose-700' : 'text-blue-800'}`, t.source),
             t.description,
             t.category,
-            `<span class="font-bold ${t.amount < 0 ? 'text-rose-700' : 'text-emerald-700'}">${t.amount < 0 ? '-' : '+'}${currency}${Math.abs(t.amount).toFixed(2)}</span>`,
+            styledSpan(`font-bold ${t.amount < 0 ? 'text-rose-700' : 'text-emerald-700'}`, `${t.amount < 0 ? '-' : '+'}${currency}${Math.abs(t.amount).toFixed(2)}`),
             t.method
           ]),
           exportRows: incomeRows.map(t => [
@@ -2130,7 +2246,7 @@ export const ReportsView = {
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs avoid-page-break">
             <div class="p-3 bg-rose-50/60 border border-rose-200 rounded-lg">
               <span class="text-[10px] font-bold text-rose-700 uppercase block">Total Expenses</span>
-              <span class="text-base font-extrabold text-rose-700 tabular-nums">${currency}${overview.totalExpenses.toFixed(2)}</span>
+              <span class="text-base font-extrabold text-rose-700 tabular-nums">${escapeHtml(currency)}${overview.totalExpenses.toFixed(2)}</span>
             </div>
             <div class="p-3 bg-slate-50 border border-slate-200 rounded-lg">
               <span class="text-[10px] font-bold text-slate-600 uppercase block">Expense Entries</span>
@@ -2165,10 +2281,10 @@ export const ReportsView = {
           ],
           rows: sortedExpenses.map(e => [
             e.date || '—',
-            `<span class="font-semibold text-slate-900">${e.title || e.description || 'Expense Entry'}</span>`,
+            styledSpan('font-semibold text-slate-900', e.title || e.description || 'Expense Entry'),
             e.category || 'Operations',
-            `<span class="font-mono text-slate-600">${e.referenceNumber || '—'}</span>`,
-            `<span class="font-bold text-rose-700">-${currency}${(parseFloat(e.amount) || 0).toFixed(2)}</span>`,
+            styledSpan('font-mono text-slate-600', e.referenceNumber || '—'),
+            styledSpan('font-bold text-rose-700', `-${currency}${(parseFloat(e.amount) || 0).toFixed(2)}`),
             e.paymentMethod || 'Cash'
           ]),
           exportRows: sortedExpenses.map(e => [
@@ -2188,23 +2304,23 @@ export const ReportsView = {
         <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 text-xs avoid-page-break">
           <div class="p-3 bg-blue-50/70 border border-blue-200 rounded-lg">
             <span class="text-[10px] font-bold text-blue-800 uppercase block">Student Fee Collections</span>
-            <span class="text-base font-extrabold text-blue-900 tabular-nums">${currency}${overview.studentFeeCollections.toFixed(2)}</span>
+            <span class="text-base font-extrabold text-blue-900 tabular-nums">${escapeHtml(currency)}${overview.studentFeeCollections.toFixed(2)}</span>
           </div>
           <div class="p-3 bg-emerald-50/60 border border-emerald-200 rounded-lg">
             <span class="text-[10px] font-bold text-emerald-700 uppercase block">Other Income</span>
-            <span class="text-base font-extrabold text-emerald-800 tabular-nums">${currency}${overview.otherIncome.toFixed(2)}</span>
+            <span class="text-base font-extrabold text-emerald-800 tabular-nums">${escapeHtml(currency)}${overview.otherIncome.toFixed(2)}</span>
           </div>
           <div class="p-3 bg-slate-50 border border-slate-200 rounded-lg">
             <span class="text-[10px] font-bold text-slate-600 uppercase block">Total Income</span>
-            <span class="text-base font-extrabold text-emerald-700 tabular-nums">${currency}${overview.totalIncome.toFixed(2)}</span>
+            <span class="text-base font-extrabold text-emerald-700 tabular-nums">${escapeHtml(currency)}${overview.totalIncome.toFixed(2)}</span>
           </div>
           <div class="p-3 bg-rose-50/60 border border-rose-200 rounded-lg">
             <span class="text-[10px] font-bold text-rose-700 uppercase block">Total Expenses</span>
-            <span class="text-base font-extrabold text-rose-700 tabular-nums">${currency}${overview.totalExpenses.toFixed(2)}</span>
+            <span class="text-base font-extrabold text-rose-700 tabular-nums">${escapeHtml(currency)}${overview.totalExpenses.toFixed(2)}</span>
           </div>
           <div class="p-3 ${overview.netBalance >= 0 ? 'bg-emerald-50 border-emerald-300' : 'bg-rose-50 border-rose-300'} border rounded-lg">
             <span class="text-[10px] font-bold text-slate-700 uppercase block">Net Balance</span>
-            <span class="text-base font-extrabold ${overview.netBalance >= 0 ? 'text-emerald-800' : 'text-rose-800'} tabular-nums">${currency}${overview.netBalance.toFixed(2)}</span>
+            <span class="text-base font-extrabold ${overview.netBalance >= 0 ? 'text-emerald-800' : 'text-rose-800'} tabular-nums">${escapeHtml(currency)}${overview.netBalance.toFixed(2)}</span>
           </div>
         </div>
       `;
@@ -2252,10 +2368,10 @@ export const ReportsView = {
 
       const rows = allTransactions.map(t => [
         t.date || '—',
-        `<span class="font-semibold ${t.type === 'Expense' || t.amount < 0 ? 'text-rose-700' : 'text-emerald-700'}">${t.type}</span>`,
+        styledSpan(`font-semibold ${t.type === 'Expense' || t.amount < 0 ? 'text-rose-700' : 'text-emerald-700'}`, t.type),
         t.description,
         t.category,
-        `<span class="font-bold ${t.type === 'Expense' || t.amount < 0 ? 'text-rose-700' : 'text-emerald-700'}">${t.type === 'Expense' || t.amount < 0 ? '-' : '+'}${currency}${Math.abs(t.amount).toFixed(2)}</span>`,
+        styledSpan(`font-bold ${t.type === 'Expense' || t.amount < 0 ? 'text-rose-700' : 'text-emerald-700'}`, `${t.type === 'Expense' || t.amount < 0 ? '-' : '+'}${currency}${Math.abs(t.amount).toFixed(2)}`),
         t.method
       ]);
 

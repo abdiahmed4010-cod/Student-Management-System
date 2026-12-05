@@ -15,6 +15,7 @@ const TRANSLATIONS = {
       dashboard: 'Dashboard',
       students: 'Students',
       classes: 'Classes',
+      academicYears: 'Academic Years',
       subjects: 'Subjects',
       teachers: 'Teachers',
       attendance: 'Attendance',
@@ -304,7 +305,141 @@ const TRANSLATIONS = {
       myProfile: 'My Profile',
       changePassword: 'Change Password',
       accountInfo: 'Account Information',
-      logout: 'Logout'
+      logout: 'Logout',
+      language: 'Language',
+      viewWebsite: 'View Public School Website',
+      downloadZip: 'Download Complete Project (ZIP)'
+    },
+    profile: {
+      title: 'My Profile',
+      fullName: 'Full Name',
+      emailAddress: 'Email Address',
+      teacherAssignments: 'Teacher Assignments',
+      classes: 'Classes',
+      subjects: 'Subjects',
+      close: 'Close',
+      saveProfile: 'Save Profile',
+      updatedSuccess: 'Profile updated successfully.'
+    },
+    landing: {
+      location: 'Hargeisa, Somaliland',
+      phone: '063-4129440',
+      staffPortal: 'Staff Portal',
+      contactDesk: 'Contact Desk',
+      dashboard: 'Dashboard',
+      brandSub: 'AL-IMAAMA · School & Academic System',
+      nav: {
+        home: 'Home',
+        about: 'About Us',
+        whyUs: 'Why Choose Us',
+        gallery: 'Gallery',
+        contact: 'Contact',
+        switchLanguage: 'Language',
+        callAdmin: 'Call Administration',
+        staffSignIn: 'Staff & Teacher Sign In'
+      },
+      hero: {
+        badge: 'Official Madrasah Educational Portal',
+        titlePart1: 'Excellence in',
+        titleHighlight: 'Islamic Values',
+        titlePart2: '& Academic Foundation',
+        intro: 'Welcome to {institutionName} in Hargeisa. Dedicated to harmonizing foundational Quranic instruction, authentic Islamic Tarbiya, and core academic learning.',
+        exploreSchool: 'Explore Our School',
+        contactAdmin: 'Contact Administration',
+        staffPortalCta: 'Staff Portal →',
+        activeClasses: 'Active Classes',
+        registeredSubjects: 'Registered Subjects',
+        facultyMembers: 'Faculty Members',
+        sealTitle: 'AL-IMAAMA · Official Institutional Seal',
+        session: 'Academic Operating Session',
+        cycle: 'Current Cycle',
+        curriculum: 'Curriculum System',
+        curriculumVal: 'Madrasah & Foundation',
+        learnMore: 'Learn more about our educational mission'
+      },
+      about: {
+        badge: 'Institutional Heritage',
+        title: 'About MADARASATUL AL-IMAAM',
+        subtitle: 'Dedicated to nurturing upright character through foundational Quranic instruction, Islamic manners, and academic discipline.',
+        missionTitle: 'Our Mission',
+        missionDesc: 'To cultivate practicing students grounded in Islamic principles, basic literacy, numeracy, and disciplined character to contribute positively to their families and society.',
+        missionFoot: 'Foundational Purpose · Faith & Knowledge',
+        visionTitle: 'Our Vision',
+        visionDesc: 'To be a recognized center of educational upbringing in Hargeisa that harmonizes Islamic Tarbiya with foundational academic skills.',
+        visionFoot: 'Institutional Direction · Tarbiya & Literacy',
+        valuesTitle: 'Core Values',
+        imanTitle: 'Iman & Tarbiya:',
+        imanDesc: 'Faith, devotion, and moral responsibility.',
+        ilmTitle: 'Ilm & Diligence:',
+        ilmDesc: 'Respect for learning and consistent study.',
+        adabTitle: 'Adab & Integrity:',
+        adabDesc: 'Respect, honesty, discipline, and humility.',
+        commTitle: 'Community Service:',
+        commDesc: 'Helpful conduct and mutual respect.',
+        valuesFoot: 'Ethical Framework · Adab & Character',
+        archiveNotice: 'Institutional Archive Notice:',
+        archiveDesc: 'Madarasatul Al-Imaam is established in Hargeisa, Somaliland. Detailed institutional milestones and administrative records are maintained directly within the AL-IMAAMA school management registry.'
+      },
+      whyUs: {
+        badge: 'Institutional Distinction',
+        title: 'Why Families Choose MADARASATUL AL-IMAAM',
+        subtitle: 'Combining a safe Islamic environment with disciplined foundational education in Hargeisa.',
+        p1Title: 'Islamic Values & Quranic Recitation',
+        p1Desc: 'Daily focus on Quran recitation, Tajweed, and wholesome Islamic behavior (Adab & Akhlaaq) in an authentic spiritual environment.',
+        p2Title: 'Committed Teaching Faculty',
+        p2Desc: 'Dedicated instructors guiding students through reading, numeracy, and religious education with individual care and patience.',
+        p3Title: 'Structured & Disciplined Setting',
+        p3Desc: 'Regular attendance auditing, orderly classroom conduct, and mutual respect among students are standard institutional practices.',
+        p4Title: 'Continuous Assessment & Records',
+        p4Desc: 'Systematic term marks recording and progress evaluations managed under the AL-IMAAMA academic framework.',
+        p5Title: 'Accountable Tuition & Bursar Ledger',
+        p5Desc: 'Clear monthly fee structures with official receipting and support for verified local payment methods (ZAAD, eDahab).',
+        p6Title: 'Direct Administrative Access',
+        p6Desc: 'Parents can consult the administrative desk in Hargeisa during morning hours for student status and progress updates.'
+      },
+      gallery: {
+        badge: 'Institutional Emblem',
+        title: 'Official Institutional Seal',
+        subtitle: 'The authentic emblem and crest representing MADARASATUL AL-IMAAM in Hargeisa.',
+        crestBadge: '✓ Genuine Official Crest',
+        crestCaption: 'Verified emblem representing Quranic illumination, wisdom, and foundational education in Hargeisa, Somaliland.'
+      },
+      contact: {
+        badge: 'Connect With Us',
+        title: 'Contact School Administration',
+        subtitle: 'Reach out to MADARASATUL AL-IMAAM via verified contact channels in Hargeisa.',
+        campusLocation: 'Campus Location',
+        campusLocationSub: 'School Administration & Campus Grounds',
+        phoneTitle: 'Telephone & Direct Inquiries',
+        phoneSub: 'Verified Primary Line for Inquiries & Admissions',
+        emailTitle: 'Official Email',
+        emailPending: '[Pending administrative designation]',
+        emailNotice: 'Please contact via telephone ({phone}) for all written inquiries.',
+        staffPortalTitle: 'Authorized Staff & Teachers',
+        staffPortalSub: 'AL-IMAAMA Management Portal',
+        staffPortalDesc: 'Authorized school personnel can sign in to manage student attendance, continuous marks, examinations, and fee records via the AL-IMAAMA system.',
+        activeSession: 'Active Session:',
+        attendanceExamRecords: 'Attendance & Examination Records',
+        signInBtn: 'Sign In to Staff Portal'
+      },
+      footer: {
+        desc: 'An educational institution in Hargeisa dedicated to harmonizing authentic Islamic Tarbiya with foundational academic skills.',
+        navTitle: 'Institutional Navigation',
+        home: 'Home Overview',
+        about: 'About Our Institution',
+        whyUs: 'Why Choose Us',
+        gallery: 'Campus Gallery',
+        contact: 'Contact Administration',
+        adminPortal: 'Administrative Portal',
+        adminDesc: 'Authorized educators and administrative staff can sign in to record student marks, review attendance, and manage academic sessions.',
+        staffSignIn: 'Staff Sign In ({year})',
+        operatingSession: 'Operating Session: {session}',
+        mobileReceipting: 'Campus Bursar: Integrated Mobile Receipting',
+        rightsReserved: 'All rights reserved.',
+        charter: 'Institutional Charter',
+        admissions: 'Admissions Desk',
+        staffPortal: 'Staff Portal'
+      }
     },
     permissions: {
       modStudents: 'Student Management',
@@ -331,7 +466,33 @@ const TRANSLATIONS = {
       rememberMe: 'Remember my email',
       forgotPassword: 'Forgot password?',
       signInBtn: 'Sign In to System',
-      backToLogin: '← Back to Login'
+      backToLogin: '← Back to Login',
+      backToSchoolWebsite: 'Back to School Website',
+      forgotPasswordTitle: 'Forgot Password',
+      forgotPasswordSubtitle: 'Reset your AL-IMAAMA account password',
+      forgotPasswordHint: 'Enter your registered email address and we will send you a password reset link if your account is eligible.',
+      emailPlaceholder: 'staff@alimaama.edu',
+      sendResetLinkBtn: 'Send Reset Link',
+      sendingResetLink: 'Sending reset link...',
+      resetRequestSuccess: 'If an eligible account exists for this email, password reset instructions will be sent.',
+      emailRequiredError: 'Please enter your email address.',
+      emailInvalidError: 'Please enter a valid email address.',
+      resetPasswordTitle: 'Reset Password',
+      resetPasswordSubtitle: 'Choose a strong new password for your account',
+      newPasswordLabel: 'New Password',
+      confirmPasswordLabel: 'Confirm New Password',
+      newPasswordPlaceholder: 'Enter new password (min 8 characters)',
+      confirmPasswordPlaceholder: 'Confirm new password',
+      resetPasswordBtn: 'Reset Password',
+      resettingPassword: 'Resetting password...',
+      resetPasswordSuccess: 'Your password has been reset successfully. You can now sign in with your new password.',
+      invalidResetLinkTitle: 'Invalid or Expired Reset Link',
+      invalidResetLinkMessage: 'This password reset link is missing required verification parameters, has already been used, or has expired. Please request a new reset link.',
+      requestNewResetLink: 'Request New Reset Link',
+      passwordRequiredError: 'Please enter and confirm your new password.',
+      passwordMinLengthError: 'New password must be at least 8 characters long.',
+      passwordMismatchError: 'New password and confirmation do not match.',
+      goToLoginBtn: 'Continue to Sign In'
     }
   },
 
@@ -341,6 +502,7 @@ const TRANSLATIONS = {
       dashboard: 'Kalkaaliyaha Guud',
       students: 'Ardayda',
       classes: 'Fasallada',
+      academicYears: 'Sannadaha Waxbarashada',
       subjects: 'Maadooyinka',
       teachers: 'Macallimiinta',
       attendance: 'Imaanshaha & Maqnaanshaha',
@@ -630,7 +792,141 @@ const TRANSLATIONS = {
       myProfile: 'Xogtayda',
       changePassword: 'Beddel Furaha Sirta',
       accountInfo: 'Macluumaadka Akoonka',
-      logout: 'Ka bax'
+      logout: 'Ka bax',
+      language: 'Luuqadda',
+      viewWebsite: 'Eeg Mareegta Dugsiga',
+      downloadZip: 'Soo Degso Mashruuca (ZIP)'
+    },
+    profile: {
+      title: 'Xogta Akoonkayga',
+      fullName: 'Magaca Buuxa',
+      emailAddress: 'Cinwaanka Email-ka',
+      teacherAssignments: 'Xilalka & Qoondeynta Macallinka',
+      classes: 'Fasallada',
+      subjects: 'Maadooyinka',
+      close: 'Xidh',
+      saveProfile: 'Keydi Xogta',
+      updatedSuccess: 'Xogta si guul leh ayaa loo cusboonaysiiyey.'
+    },
+    landing: {
+      location: 'Hargeysa, Somaliland',
+      phone: '063-4129440',
+      staffPortal: 'Kalkaaliyaha Shaqaalaha',
+      contactDesk: 'Xafiiska Xidhiidhka',
+      dashboard: 'Kalkaaliyaha Guud',
+      brandSub: 'AL-IMAAMA · Nidaamka Waxbarashada Dugsiga',
+      nav: {
+        home: 'Hoyga',
+        about: 'Nagu Saabsan',
+        whyUs: 'Maxaad Noo Dooranaysaa',
+        gallery: 'Sawirrada Dugsiga',
+        contact: 'Xidhiidhka',
+        switchLanguage: 'Luuqadda',
+        callAdmin: 'Wac Maamulka',
+        staffSignIn: 'Galitaanka Macallimiinta & Shaqaalaha'
+      },
+      hero: {
+        badge: 'Xarunta Waxbarashada Rasmiga ah ee Dugsiga',
+        titlePart1: 'Hormuudka',
+        titleHighlight: 'Korsashada Islaamiga',
+        titlePart2: '& Aasaaska Waxbarashada',
+        intro: 'Ku soo dhowow {institutionName} ee magaalada Hargeysa. Dugsigu wuxuu u heellan yahay barashada Quraanka kariimka ah, Tarbiyada toosan, iyo aqoonta aasaasiga ah.',
+        exploreSchool: 'Baro Dugsigeenna',
+        contactAdmin: 'La Xidhiidh Maamulka',
+        staffPortalCta: 'Kalkaaliyaha Shaqaalaha →',
+        activeClasses: 'Fasallada Shaqaynaya',
+        registeredSubjects: 'Maadooyinka Diiwaangashan',
+        facultyMembers: 'Macallimiinta Dugsiga',
+        sealTitle: 'AL-IMAAMA · Shaabadda Rasmiga ah ee Dugsiga',
+        session: 'Sanad-Dugsiyeedka Hadda',
+        cycle: 'Muddada (Term)',
+        curriculum: 'Manhajka Waxbarashada',
+        curriculumVal: 'Madarasad & Aasaaska Aqoonta',
+        learnMore: 'Wax badan ka baro ujeeddooyinka waxbarashadeenna'
+      },
+      about: {
+        badge: 'Taariikhda & Asalka Dugsiga',
+        title: 'Ku Saabsan MADARASATUL AL-IMAAM',
+        subtitle: 'U heellan dhisidda arday edeb iyo akhlaaq leh iyada oo la barayo Quraanka, qiyamka Islaamka, iyo aqoonta asaasiga ah.',
+        missionTitle: 'Hadafkayaga (Mission)',
+        missionDesc: 'Inaan soo saarno arday ku dhaqma diinta Islaamka, aqoon fiican u leh qorista iyo akhriska, xisaabta, iyo anshaxa suubban si ay faa’iido ugu yeeshaan qoysaskooda iyo bulshadooda.',
+        missionFoot: 'Ujeeddada Asaasiga ah · Iimaan & Aqoon',
+        visionTitle: 'Hiigsigayaga (Vision)',
+        visionDesc: 'Inaan noqonno xarun hormuud ka ah Hargeysa oo isku xidha Tarbiyada Islaamiga ah iyo aqoonta casriga ah ee aasaasiga ah.',
+        visionFoot: 'Jihada Dugsiga · Tarbiya & Wax-akhris',
+        valuesTitle: 'Qiyamka Asaasiga ah',
+        imanTitle: 'Iimaan & Tarbiya:',
+        imanDesc: 'Iimaan, cibaado suubban, iyo mas’uuliyad xagga akhlaaqda ah.',
+        ilmTitle: 'Cilmi & Dadaal:',
+        ilmDesc: 'Xushmaynta waxbarashada iyo dadaal joogto ah.',
+        adabTitle: 'Adab & Daacadnimo:',
+        adabDesc: 'Xushmad, run, anshax wanaagsan, iyo is-hoosaysiin.',
+        commTitle: 'U-adeegidda Bulshada:',
+        commDesc: 'Wanaag falka iyo wada-noolaanshaha xushmada ku dhisan.',
+        valuesFoot: 'Nidaamka Anshaxa · Adab & Dhaqan Suubban',
+        archiveNotice: 'Ogeysiiska Diiwaanka Dugsiga:',
+        archiveDesc: 'Madarasatul Al-Imaam waxay ku taallaa Hargeysa, Somaliland. Dhammaan taariikhda iyo macluumaadka rasmiga ah waxaa si toos ah loogu maamulaa nidaamka AL-IMAAMA.'
+      },
+      whyUs: {
+        badge: 'Kala Duwanaanshaha Dugsiga',
+        title: 'Sababta Qoysasku u Doortaan MADARASATUL AL-IMAAM',
+        subtitle: 'Isku-darka deegaan Islaami ah oo ammaan ah iyo waxbarasho asaas ah oo nidaamsan oo Hargeysa ku taal.',
+        p1Title: 'Qiyamka Islaamka & Akhriska Quraanka',
+        p1Desc: 'Dadaal maalinle ah oo lagu bixinayo akhriska Quraanka, Tajwiidka, iyo anshaxa Islaamka (Adab & Akhlaaq) deegaan ruuxi ah oo dhab ah.',
+        p2Title: 'Macallimiin Khibrad Leh oo Heellan',
+        p2Desc: 'Macallimiin u heellan inay ardayda baraan akhriska, qoraalka, xisaabta, iyo diinta si dulqaad iyo daryeel gaar ah leh.',
+        p3Title: 'Deegaan Nidaamsan oo Anshax Leh',
+        p3Desc: 'Diiwaangelinta joogtada ah ee imaanshaha, anshaxa qolalka fasallada, iyo is-xushmaynta ardayda oo ah qawaaniin adag.',
+        p4Title: 'Qiimayn Joogto ah & Diiwaangelin',
+        p4Desc: 'Rikoor joogto ah oo lagu kaydiyo buundooyinka iyo qiimaynta heerka ardayga iyadoo la adeegsanayo nidaamka AL-IMAAMA.',
+        p5Title: 'Maamul Hufan oo Kharashaadka ah',
+        p5Desc: 'Qiime caddaan ah oo bishiiba ah, rasiid rasmi ah, iyo adeegsiga lacag-bixinta moobilka ee la xaqiijiyay (ZAAD, eDahab).',
+        p6Title: 'La-xidhiidh Fudud oo Maamulka ah',
+        p6Desc: 'Waalidiintu waxay si toos ah ula xidhiidhi karaan xafiiska maamulka ee Hargeysa subax kasta si ay wax uga ogaadaan ardaygooda.'
+      },
+      gallery: {
+        badge: 'Astaanta Rasmiga ah',
+        title: 'Shaabadda Rasmiga ah ee Dugsiga',
+        subtitle: 'Astaanta rasmiga ah ee u taagan MADARASATUL AL-IMAAM ee Hargeysa.',
+        crestBadge: '✓ Astaanta Rasmiga ah ee La Xaqiijiyey',
+        crestCaption: 'Astaan muujinaysa iftiinka Quraanka, xigmadda, iyo waxbarashada aasaasiga ah ee Hargeysa, Somaliland.'
+      },
+      contact: {
+        badge: 'Nagala Soo Xidhiidh',
+        title: 'La Xidhiidh Maamulka Dugsiga',
+        subtitle: 'Kala soo xidhiidh MADARASATUL AL-IMAAM khadadka rasmiga ah ee magaalada Hargeysa.',
+        campusLocation: 'Goobta Dugsiga',
+        campusLocationSub: 'Xafiiska Maamulka & Dhulka Dugsiga',
+        phoneTitle: 'Telefoonka & Xidhiidhka Tooska ah',
+        phoneSub: 'Khadka Rasmiga ah ee Su’aalaha & Diiwaangelinta',
+        emailTitle: 'Email-ka Rasmiga ah',
+        emailPending: '[Waxa socda magacaabista email-ka rasmiga ah]',
+        emailNotice: 'Fadlan kala soo xidhiidh telefoonka ({phone}) dhammaan xogta qoran.',
+        staffPortalTitle: 'Macallimiinta & Shaqaalaha Fasaxan',
+        staffPortalSub: 'Kalkaaliyaha Maamulka AL-IMAAMA',
+        staffPortalDesc: 'Shaqaalaha dugsiga ee fasaxan waxay halkan ka geli karaan si ay u maamulaan xaadirinta, buundooyinka, imtixaanaadka, iyo lacag-bixinta ardayda.',
+        activeSession: 'Sanad-Waxbarashada Hadda:',
+        attendanceExamRecords: 'Diiwaanka Xaadirinta & Imtixaanaadka',
+        signInBtn: 'Gal Kalkaaliyaha Shaqaalaha'
+      },
+      footer: {
+        desc: 'Xarun waxbarasho oo ku taal Hargeysa oo u heellan isku-xidhka Tarbiyada Islaamka iyo aqoonta aasaasiga ah.',
+        navTitle: 'Hagaajinta Bogagga',
+        home: 'Guudmarka Hoyga',
+        about: 'Ku Saabsan Dugsiga',
+        whyUs: 'Maxaad Noo Doortaa',
+        gallery: 'Sawirrada Dugsiga',
+        contact: 'Xidhiidhka Maamulka',
+        adminPortal: 'Xafiiska Maamulka',
+        adminDesc: 'Macallimiinta iyo shaqaalaha maamulku waxay halkan ka geli karaan si ay u maamulaan buundooyinka, xaadirinta, iyo sanad-dugsiyeedka.',
+        staffSignIn: 'Galitaanka Shaqaalaha ({year})',
+        operatingSession: 'Sanadka Shaqaynaya: {session}',
+        mobileReceipting: 'Khasnadda Dugsiga: Rasiidhada Moobilka',
+        rightsReserved: 'Dhammaan xuquuqdu way dhowran tahay.',
+        charter: 'Axdiga Dugsiga',
+        admissions: 'Xafiiska Qaabilaadda',
+        staffPortal: 'Kalkaaliyaha Shaqaalaha'
+      }
     },
     permissions: {
       modStudents: 'Maamulka Ardayda',
@@ -657,7 +953,33 @@ const TRANSLATIONS = {
       rememberMe: 'I xasuuso',
       forgotPassword: 'Ma ilowday furaha?',
       signInBtn: 'Gal Nidaamka',
-      backToLogin: '← Ku noqo Galitaanka'
+      backToLogin: '← Ku noqo Galitaanka',
+      backToSchoolWebsite: 'Ku noqo Bogga Dugsiga',
+      forgotPasswordTitle: 'Furaha Sirta ah oo la Illoobay',
+      forgotPasswordSubtitle: 'Dib u deji furaha sirta ah ee akoonkaaga AL-IMAAMA',
+      forgotPasswordHint: 'Geli ciwaanka email-kaaga diiwaangashan si aan kuugu soo dirno xiriirka dib-u-dejinta haddii akoonkaagu u qalmo.',
+      emailPlaceholder: 'staff@alimaama.edu',
+      sendResetLinkBtn: 'Dir Xiriirka Dib-u-dejinta',
+      sendingResetLink: 'Waa la dirayaa...',
+      resetRequestSuccess: 'Haddii akoon u qalma uu ku diiwaangashan yahay email-kan, tilmaamaha dib-u-dejinta furaha waa la soo diri doonaa.',
+      emailRequiredError: 'Fadlan geli ciwaanka email-kaaga.',
+      emailInvalidError: 'Fadlan geli ciwaan email oo sax ah.',
+      resetPasswordTitle: 'Dib u Deji Furaha Sirta ah',
+      resetPasswordSubtitle: 'Dooro fure sir ah oo cusub oo xooggan',
+      newPasswordLabel: 'Furaha Sirta ah ee Cusub',
+      confirmPasswordLabel: 'Xaqiiji Furaha Cusub',
+      newPasswordPlaceholder: 'Geli fure cusub (ugu yaraan 8 xaraf)',
+      confirmPasswordPlaceholder: 'Ku celi furaha cusub',
+      resetPasswordBtn: 'Dib u Deji Furaha',
+      resettingPassword: 'Waa la cusboonaysiinayaa...',
+      resetPasswordSuccess: 'Furahaaga sirta ah si guul leh ayaa loo beddelay. Hadda waxaad ku geli kartaa furaha cusub.',
+      invalidResetLinkTitle: 'Xiriirka Dib-u-dejintu Ma Shaqaynayo ama Wuu Dhacay',
+      invalidResetLinkMessage: 'Xiriirkan dib-u-dejinta furaha waxaa ka maqan xogta xaqiijinta, horay ayaa loo isticmaalay, ama waqtigiisu wuu dhammaaday. Fadlan codso xiriir cusub.',
+      requestNewResetLink: 'Codso Xiriir Cusub',
+      passwordRequiredError: 'Fadlan geli oo xaqiiji furahaaga cusub.',
+      passwordMinLengthError: 'Furaha cusubi waa inuu ka koobnaadaa ugu yaraan 8 xaraf.',
+      passwordMismatchError: 'Furaha cusub iyo xaqiijintu isma laha.',
+      goToLoginBtn: 'U Gudub Galitaanka'
     }
   },
 
@@ -667,6 +989,7 @@ const TRANSLATIONS = {
       dashboard: 'لوحة التحكم',
       students: 'سجل الطلاب',
       classes: 'الفصول الدراسية',
+      academicYears: 'السنوات الدراسية',
       subjects: 'المواد والمناهج',
       teachers: 'هيئة التدريس',
       attendance: 'تسجيل الحضور والغياب',
@@ -956,7 +1279,141 @@ const TRANSLATIONS = {
       myProfile: 'ملفي الشخصي',
       changePassword: 'تغيير كلمة المرور',
       accountInfo: 'معلومات الحساب',
-      logout: 'تسجيل الخروج'
+      logout: 'تسجيل الخروج',
+      language: 'اللغة',
+      viewWebsite: 'زيارة موقع المدرسة',
+      downloadZip: 'تحميل ملفات المشروع (ZIP)'
+    },
+    profile: {
+      title: 'الملف الشخصي',
+      fullName: 'الاسم الكامل',
+      emailAddress: 'البريد الإلكتروني',
+      teacherAssignments: 'التكليفات التدريسية والفصول',
+      classes: 'الفصول',
+      subjects: 'المواد الدراسية',
+      close: 'إغلاق',
+      saveProfile: 'حفظ الملف الشخصي',
+      updatedSuccess: 'تم تحديث الملف الشخصي بنجاح.'
+    },
+    landing: {
+      location: 'هرجيسا، صوماليلاند',
+      phone: '063-4129440',
+      staffPortal: 'بوابة الموظفين',
+      contactDesk: 'مكتب الاتصال',
+      dashboard: 'لوحة التحكم',
+      brandSub: 'الإمامة · نظام إدارة المدارس والتعليم',
+      nav: {
+        home: 'الرئيسية',
+        about: 'من نحن',
+        whyUs: 'لماذا تختارنا',
+        gallery: 'شعار المؤسسة',
+        contact: 'اتصل بنا',
+        switchLanguage: 'اللغة',
+        callAdmin: 'الاتصال بالإدارة',
+        staffSignIn: 'دخول المعلمين والموظفين'
+      },
+      hero: {
+        badge: 'البوابة التعليمية الرسمية للمدرسة',
+        titlePart1: 'التميز في',
+        titleHighlight: 'القيم الإسلامية',
+        titlePart2: 'والتأسيس الأكاديمي',
+        intro: 'مرحباً بكم في {institutionName} في هرجيسا. صرح تعليمي مكرس للجمع بين التعليم القرآني الأصيل، والتربية الإسلامية الفاضلة، والأساس الأكاديمي المتين.',
+        exploreSchool: 'تعرف على مدرستنا',
+        contactAdmin: 'التواصل مع الإدارة',
+        staffPortalCta: '← بوابة الموظفين',
+        activeClasses: 'فصول دراسية نشطة',
+        registeredSubjects: 'مواد دراسية معتمدة',
+        facultyMembers: 'أعضاء هيئة التدريس',
+        sealTitle: 'الإمامة · الختم المؤسسي الرسمي',
+        session: 'العام الأكاديمي الجاري',
+        cycle: 'الفصل الدراسي',
+        curriculum: 'النظام التعليمي',
+        curriculumVal: 'مدرسة وتأسيس أكاديمي',
+        learnMore: 'تعرف أكثر على رسالتنا التعليمية'
+      },
+      about: {
+        badge: 'الأصالة والتراث المؤسسي',
+        title: 'عن مدرسة الإمام (MADARASATUL AL-IMAAM)',
+        subtitle: 'ملتزمون بتنشئة أجيال مستقيمة الشخصية قائمة على هدي القرآن الكريم، والأدب الإسلامي، والانضباط العلمي.',
+        missionTitle: 'رسالتنا (Our Mission)',
+        missionDesc: 'تنشئة طلاب متمسكين بمبادئ الإسلام، متقنين لمهارات القراءة والكتابة والحساب، ذوي خلق رفيع ليسهموا إيجابياً في خدمة أسرهم ومجتمعهم.',
+        missionFoot: 'الغاية التأسيسية · إيمان وعلم',
+        visionTitle: 'رؤيتنا (Our Vision)',
+        visionDesc: 'أن نكون مركزاً تربوياً وتعليمياً رائداً في هرجيسا يجمع بتوازن واقتدار بين التربية الإسلامية والتعليم التأسيسي المتقن.',
+        visionFoot: 'المسار المؤسسي · تربية ومحو أمية',
+        valuesTitle: 'قيمنا الجوهرية',
+        imanTitle: 'الإيمان والتربية:',
+        imanDesc: 'ترسيخ العقيدة الصافية والاستشعار الأخلاقي للمسؤولية.',
+        ilmTitle: 'العلم والمثابرة:',
+        ilmDesc: 'احترام العلم وتقدير المعرفة والاجتهاد المستمر.',
+        adabTitle: 'الأدب والأمانة:',
+        adabDesc: 'التخلق بالحياء والصدق والانضباط والتواضع.',
+        commTitle: 'خدمة المجتمع:',
+        commDesc: 'بذل المعروف والتعاون على البر وحسن المعاشرة.',
+        valuesFoot: 'الإطار الأخلاقي · أدب وخلق قويم',
+        archiveNotice: 'إشعار الأرشيف المؤسسي:',
+        archiveDesc: 'تأسست مدرسة الإمام في مدينة هرجيسا، صوماليلاند. تُحفظ وتُدار جميع السجلات التاريخية والإدارية بصورة موثقة عبر نظام الإمامة الرقمي.'
+      },
+      whyUs: {
+        badge: 'الريادة والتميز المؤسسي',
+        title: 'لماذا تختار العائلات مدرسة الإمام؟',
+        subtitle: 'بيئة إسلامية آمنة مقترنة بتعليم تأسيسي منضبط في قلب هرجيسا.',
+        p1Title: 'القيم الإسلامية وتلاوة القرآن الكريم',
+        p1Desc: 'عناية يومية مكثفة بتلاوة القرآن الكريم وأحكام التجويد وغرس الآداب والأخلاق الإسلامية في أجواء إيمانية أصيلة.',
+        p2Title: 'هيئة تدريس مؤهلة ومخلصة',
+        p2Desc: 'معلمون أكفاء يرعون الطلاب بالصبر والاهتمام الفردي في القراءة والرياضيات والعلوم الدينية.',
+        p3Title: 'بيئة مدرسية منضبطة ومنظمة',
+        p3Desc: 'متابعة يومية صارمة للحضور والغياب، وأجواء صفية يسودها الاحترام المتبادل والنظام الصارم.',
+        p4Title: 'تقييم مستمر وسجلات دقيقة',
+        p4Desc: 'رصد إلكتروني منتظم للدرجات والتقييمات الفصلية يتيح متابعة تطور مستوى الطالب الأكاديمي.',
+        p5Title: 'محاسبة مالية وإيصالات موثقة',
+        p5Desc: 'هياكل رسوم واضحة وإيصالات رسمية تدعم وسائل الدفع الإلكتروني المعتمدة (ZAAD، eDahab).',
+        p6Title: 'تواصل مباشر مع الإدارة',
+        p6Desc: 'يستقبل مكتب الإدارة أولياء الأمور في الفترات الصباحية لمتابعة مستويات أبنائهم وتلقي استفساراتهم.'
+      },
+      gallery: {
+        badge: 'الشعار والختم المؤسسي',
+        title: 'الشعار والختم الرسمي للمدرسة',
+        subtitle: 'الشعار الأصيل المعتمد لمدرسة الإمام (MADARASATUL AL-IMAAM) في هرجيسا.',
+        crestBadge: '✓ شعار رسمي معتمد',
+        crestCaption: 'شعار يعبر عن نور القرآن والحكمة والتعليم التأسيسي في هرجيسا، صوماليلاند.'
+      },
+      contact: {
+        badge: 'تواصل معنا',
+        title: 'الاتصال بإدارة المدرسة',
+        subtitle: 'تواصل مع إدارة مدرسة الإمام عبر القنوات الرسمية المعتمدة في هرجيسا.',
+        campusLocation: 'مقر المدرسة',
+        campusLocationSub: 'مكتب الإدارة والحرم المدرسي',
+        phoneTitle: 'الهاتف والاستفسارات المباشرة',
+        phoneSub: 'الخط الهاتفي الرئيسي المعتمد للاستفسار والتسجيل',
+        emailTitle: 'البريد الإلكتروني الرسمي',
+        emailPending: '[قيد التخصيص الإداري الرسمي]',
+        emailNotice: 'يرجى التواصل هاتفياً على الرقم ({phone}) لجميع المراسلات والاستفسارات.',
+        staffPortalTitle: 'بوابة المعلمين والموظفين',
+        staffPortalSub: 'نظام الإمامة لإدارة المدارس',
+        staffPortalDesc: 'يمكن للكوادر التعليمية والإدارية المصرح لهم تسجيل الدخول لرصد الحضور والدرجات والاختبارات وسجلات الرسوم.',
+        activeSession: 'العام الدراسي النشط:',
+        attendanceExamRecords: 'سجلات الحضور ورصد الامتحانات',
+        signInBtn: 'تسجيل الدخول لبوابة الموظفين'
+      },
+      footer: {
+        desc: 'صرح تعليمي في هرجيسا مكرس للجمع بين التربية الإسلامية الرشيدة والتعليم التأسيسي المتقن.',
+        navTitle: 'روابط المدرسة',
+        home: 'الرئيسية',
+        about: 'عن المؤسسة',
+        whyUs: 'لماذا تختارنا',
+        gallery: 'شعار المدرسة',
+        contact: 'الاتصال بالإدارة',
+        adminPortal: 'البوابة الإدارية',
+        adminDesc: 'تسجيل دخول الكادر التعليمي والإداري لإدارة الدرجات ورصد الحضور ومتابعة الفصول.',
+        staffSignIn: 'دخول الموظفين ({year})',
+        operatingSession: 'العام التشغيلي: {session}',
+        mobileReceipting: 'الخزينة المدرسية: إيصالات مالية إلكترونية',
+        rightsReserved: 'جميع الحقوق محفوظة.',
+        charter: 'ميثاق المدرسة',
+        admissions: 'مكتب التسجيل',
+        staffPortal: 'بوابة الموظفين'
+      }
     },
     permissions: {
       modStudents: 'إدارة الطلاب',
@@ -983,7 +1440,33 @@ const TRANSLATIONS = {
       rememberMe: 'تذكر حسابي',
       forgotPassword: 'نسيت كلمة المرور؟',
       signInBtn: 'تسجيل الدخول للنظام',
-      backToLogin: '← العودة لصفحة الدخول'
+      backToLogin: '← العودة لصفحة الدخول',
+      backToSchoolWebsite: 'العودة إلى موقع المدرسة',
+      forgotPasswordTitle: 'استعادة كلمة المرور',
+      forgotPasswordSubtitle: 'إعادة تعيين كلمة المرور لحسابك في AL-IMAAMA',
+      forgotPasswordHint: 'أدخل بريدك الإلكتروني المسجل وسنرسل إليك رابط إعادة تعيين كلمة المرور إذا كان حسابك مؤهلاً.',
+      emailPlaceholder: 'staff@alimaama.edu',
+      sendResetLinkBtn: 'إرسال رابط إعادة التعيين',
+      sendingResetLink: 'جارٍ إرسال الرابط...',
+      resetRequestSuccess: 'إذا كان هناك حساب مؤهل مرتبط بهذا البريد الإلكتروني، فسيتم إرسال تعليمات إعادة تعيين كلمة المرور.',
+      emailRequiredError: 'يرجى إدخال البريد الإلكتروني.',
+      emailInvalidError: 'يرجى إدخال بريد إلكتروني صحيح.',
+      resetPasswordTitle: 'إعادة تعيين كلمة المرور',
+      resetPasswordSubtitle: 'اختر كلمة مرور جديدة وقوية لحسابك',
+      newPasswordLabel: 'كلمة المرور الجديدة',
+      confirmPasswordLabel: 'تأكيد كلمة المرور الجديدة',
+      newPasswordPlaceholder: 'أدخل كلمة المرور الجديدة (8 أحرف على الأقل)',
+      confirmPasswordPlaceholder: 'أعد إدخال كلمة المرور الجديدة',
+      resetPasswordBtn: 'تعيين كلمة المرور',
+      resettingPassword: 'جارٍ إعادة التعيين...',
+      resetPasswordSuccess: 'تمت إعادة تعيين كلمة المرور بنجاح. يمكنك الآن تسجيل الدخول بكلمة المرور الجديدة.',
+      invalidResetLinkTitle: 'رابط إعادة التعيين غير صالح أو منتهي الصلاحية',
+      invalidResetLinkMessage: 'رابط إعادة التعيين هذا يفتقر إلى بيانات التحقق المطلوبة، أو تم استخدامه مسبقاً، أو انتهت صلاحيته. يرجى طلب رابط جديد.',
+      requestNewResetLink: 'طلب رابط جديد',
+      passwordRequiredError: 'يرجى إدخال كلمة المرور الجديدة وتأكيدها.',
+      passwordMinLengthError: 'يجب أن تتكون كلمة المرور الجديدة من 8 أحرف على الأقل.',
+      passwordMismatchError: 'كلمة المرور الجديدة وتأكيدها غير متطابقين.',
+      goToLoginBtn: 'الانتقال إلى تسجيل الدخول'
     }
   }
 };
@@ -991,13 +1474,41 @@ const TRANSLATIONS = {
 const listeners = [];
 
 export const I18n = {
+  getUserLanguageKey() {
+    try {
+      const raw = localStorage.getItem('studently_session');
+      if (raw) {
+        const session = JSON.parse(raw);
+        if (session && (session.id || session.email)) {
+          return `studently_lang_${session.id || session.email}`;
+        }
+      }
+    } catch (_) {}
+    return null;
+  },
+
   getLanguage() {
-    return localStorage.getItem(STORAGE_KEY) || 'en';
+    const userKey = this.getUserLanguageKey();
+    if (userKey) {
+      const userLang = localStorage.getItem(userKey);
+      if (userLang && ['en', 'so', 'ar'].includes(userLang)) {
+        return userLang;
+      }
+    }
+    const publicLang = localStorage.getItem(STORAGE_KEY);
+    if (publicLang && ['en', 'so', 'ar'].includes(publicLang)) {
+      return publicLang;
+    }
+    return 'en';
   },
 
   setLanguage(lang) {
     if (!['en', 'so', 'ar'].includes(lang)) lang = 'en';
     localStorage.setItem(STORAGE_KEY, lang);
+    const userKey = this.getUserLanguageKey();
+    if (userKey) {
+      localStorage.setItem(userKey, lang);
+    }
 
     // Apply document direction and lang attributes
     const isRtl = lang === 'ar';
@@ -1026,7 +1537,14 @@ export const I18n = {
     }
   },
 
-  t(path, fallback = '') {
+  t(path, fallback = '', params = null) {
+    let strFallback = fallback;
+    let actualParams = params;
+    if (fallback && typeof fallback === 'object') {
+      actualParams = fallback;
+      strFallback = '';
+    }
+
     const lang = this.getLanguage();
     const catalog = TRANSLATIONS[lang] || TRANSLATIONS.en;
 
@@ -1042,13 +1560,24 @@ export const I18n = {
           if (enCur && enCur[p] !== undefined) {
             enCur = enCur[p];
           } else {
-            return fallback || path;
+            cur = strFallback || path;
+            break;
           }
         }
-        return enCur;
+        if (typeof enCur === 'string') {
+          cur = enCur;
+        }
+        break;
       }
     }
-    return cur || fallback || path;
+
+    let result = (typeof cur === 'string') ? cur : (strFallback || path);
+    if (actualParams && typeof actualParams === 'object') {
+      Object.keys(actualParams).forEach(k => {
+        result = result.replace(new RegExp(`\\{${k}\\}`, 'g'), actualParams[k]);
+      });
+    }
+    return result;
   },
 
   getAvailableLanguages() {

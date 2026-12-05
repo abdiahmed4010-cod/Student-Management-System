@@ -65,15 +65,27 @@ class ReportingScopeAPITests(TestCase):
         )
 
         self.exam = Examination.objects.create(
-            classroom=self.assigned_class, exam_type="Midterm", academic_year="2026-2027",
-            term="Term 1", recorded_date=day,
+            classroom=self.assigned_class,
+            subject=self.assigned_subject,
+            exam_type="Midterm",
+            academic_year="2026-2027",
+            term="Term 1",
+            recorded_date=day,
+        )
+        self.unassigned_exam = Examination.objects.create(
+            classroom=self.assigned_class,
+            subject=self.unassigned_subject,
+            exam_type="Midterm",
+            academic_year="2026-2027",
+            term="Term 1",
+            recorded_date=day,
         )
         self.assigned_mark = ExaminationMark.objects.create(
             examination=self.exam, student=self.assigned_student, subject=self.assigned_subject,
             score=Decimal("85.00"), recorded_by=self.teacher,
         )
         self.unassigned_mark = ExaminationMark.objects.create(
-            examination=self.exam, student=self.assigned_student, subject=self.unassigned_subject,
+            examination=self.unassigned_exam, student=self.assigned_student, subject=self.unassigned_subject,
             score=Decimal("90.00"),
         )
 
@@ -81,23 +93,27 @@ class ReportingScopeAPITests(TestCase):
         self.client.force_authenticate(self.teacher_user)
         response = self.client.get("/api/v1/attendance/")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual([item["id"] for item in response.data], [str(self.assigned_attendance.id)])
+        items = response.data if isinstance(response.data, list) else response.data.get("results", [])
+        self.assertEqual([item["id"] for item in items], [str(self.assigned_attendance.id)])
         denied_filter = self.client.get(f"/api/v1/attendance/?class_id={self.other_class.id}")
         self.assertEqual(denied_filter.status_code, 200)
-        self.assertEqual(denied_filter.data, [])
+        denied_items = denied_filter.data if isinstance(denied_filter.data, list) else denied_filter.data.get("results", [])
+        self.assertEqual(denied_items, [])
 
     def test_teacher_examination_list_contains_only_assigned_subject_marks(self):
         self.client.force_authenticate(self.teacher_user)
         response = self.client.get("/api/v1/examinations/")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(len(response.data), 1)
+        items = response.data if isinstance(response.data, list) else response.data.get("results", [])
+        self.assertEqual(len(items), 1)
         self.assertEqual(
-            [mark["id"] for mark in response.data[0]["marks"]],
+            [mark["id"] for mark in items[0]["marks"]],
             [str(self.assigned_mark.id)],
         )
         denied_filter = self.client.get(f"/api/v1/examinations/?class_id={self.other_class.id}")
         self.assertEqual(denied_filter.status_code, 200)
-        self.assertEqual(denied_filter.data, [])
+        denied_items = denied_filter.data if isinstance(denied_filter.data, list) else denied_filter.data.get("results", [])
+        self.assertEqual(denied_items, [])
 
     def test_dashboard_metrics_uses_real_attendance_and_teacher_class_scope(self):
         today = timezone.localdate()
@@ -132,5 +148,7 @@ class ReportingScopeAPITests(TestCase):
         teacher_metrics = self.client.get("/api/v1/dashboard/metrics/").data
         self.assertEqual(teacher_metrics["attendanceToday"], {"present": 1, "absent": 1, "excused": 0, "total": 2})
         self.assertEqual(teacher_metrics["attendancePercentage"], 50)
-        self.assertEqual(teacher_metrics["monthlyFeesCollected"], 0.0)
-        self.assertEqual(teacher_metrics["outstandingFees"], 0.0)
+        self.assertNotIn("monthlyFeesCollected", teacher_metrics)
+        self.assertNotIn("outstandingFees", teacher_metrics)
+        self.assertNotIn("totalFeeObligation", teacher_metrics)
+        self.assertNotIn("recentTransactions", teacher_metrics)

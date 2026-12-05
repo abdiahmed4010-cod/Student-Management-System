@@ -4,7 +4,7 @@
  */
 
 import { Data } from './data.js';
-import { Components } from './components.js';
+import { Components, escapeHtml } from './components.js';
 
 export const ClassesView = {
   render(container) {
@@ -40,15 +40,15 @@ export const ClassesView = {
                   <div class="flex items-start justify-between">
                     <div>
                       <span class="inline-block px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider bg-blue-50 text-blue-700 rounded mb-1">
-                        ${cls.academicYear}
+                        ${escapeHtml(cls.academicYear)}
                       </span>
-                      <h3 class="text-lg font-bold text-slate-900">${cls.name} <span class="text-sm font-normal text-slate-400">· Section ${cls.section}</span></h3>
+                      <h3 class="text-lg font-bold text-slate-900">${escapeHtml(cls.name)} <span class="text-sm font-normal text-slate-400">· Section ${escapeHtml(cls.section)}</span></h3>
                     </div>
                     <div class="flex items-center gap-1">
-                      <button class="edit-class-btn p-1.5 text-slate-400 hover:text-amber-600 hover:bg-slate-50 rounded-md" data-id="${cls.id}" title="Edit Class">
+                      <button class="edit-class-btn p-1.5 text-slate-400 hover:text-amber-600 hover:bg-slate-50 rounded-md" data-id="${escapeHtml(cls.id)}" title="Edit Class">
                         ${Components.icon('edit', 'w-4 h-4')}
                       </button>
-                      <button class="delete-class-btn p-1.5 text-slate-400 hover:text-rose-600 hover:bg-slate-50 rounded-md" data-id="${cls.id}" title="Delete Class">
+                      <button class="delete-class-btn p-1.5 text-slate-400 hover:text-rose-600 hover:bg-slate-50 rounded-md" data-id="${escapeHtml(cls.id)}" title="Delete Class">
                         ${Components.icon('trash-2', 'w-4 h-4')}
                       </button>
                     </div>
@@ -57,11 +57,11 @@ export const ClassesView = {
                   <div class="mt-4 space-y-2 text-xs">
                     <div class="flex items-center justify-between text-slate-600">
                       <span>Room Location:</span>
-                      <span class="font-medium text-slate-800">${cls.room || 'General Hall'}</span>
+                      <span class="font-medium text-slate-800">${escapeHtml(cls.room || 'General Hall')}</span>
                     </div>
                     <div class="flex items-center justify-between text-slate-600">
                       <span>Assigned Teacher:</span>
-                      <span class="font-medium text-blue-600">${teacher ? teacher.fullName : 'Not Assigned'}</span>
+                      <span class="font-medium text-blue-600">${escapeHtml(teacher ? teacher.fullName : 'Not Assigned')}</span>
                     </div>
                     <div class="flex items-center justify-between text-slate-600">
                       <span>Configured Subjects:</span>
@@ -83,10 +83,10 @@ export const ClassesView = {
 
                 <!-- Footer Action Buttons -->
                 <div class="mt-5 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
-                  <button class="view-class-students-btn font-medium text-blue-600 hover:text-blue-700 flex items-center gap-1" data-id="${cls.id}">
+                  <button class="view-class-students-btn font-medium text-blue-600 hover:text-blue-700 flex items-center gap-1" data-id="${escapeHtml(cls.id)}">
                     ${Components.icon('users', 'w-3.5 h-3.5')} View Students (${classStudents.length})
                   </button>
-                  <button class="view-class-subjects-btn font-medium text-slate-600 hover:text-slate-900 flex items-center gap-1" data-id="${cls.id}">
+                  <button class="view-class-subjects-btn font-medium text-slate-600 hover:text-slate-900 flex items-center gap-1" data-id="${escapeHtml(cls.id)}">
                     ${Components.icon('book-open', 'w-3.5 h-3.5')} Subjects (${classSubjects.length})
                   </button>
                 </div>
@@ -127,13 +127,19 @@ export const ClassesView = {
           message: `Are you sure you want to delete ${cls.name}? This will remove class configurations and curriculum associations.`,
           confirmText: 'Delete Class',
           isDestructive: true,
-          onConfirm: () => {
-            const res = Data.deleteClass(cls.id);
-            if (res.success) {
-              Components.showToast(`Class ${cls.name} deleted successfully.`, 'success');
-              this.render(container);
-            } else {
-              Components.showToast(res.reason, 'error');
+          onConfirm: async () => {
+            try {
+              const res = await Data.deleteClass(cls.id);
+              if (res.success) {
+                Components.showToast(`Class ${cls.name} deleted successfully.`, 'success');
+                this.render(container);
+              } else {
+                Components.showToast(res.reason, 'error');
+              }
+            } catch (err) {
+              console.error('Delete class error:', err);
+              const errMsg = err?.data?.detail || err?.data?.message || err?.message || 'Failed to delete class from server.';
+              Components.showToast(`Delete failed: ${errMsg}`, 'error', 4500);
             }
           }
         });
@@ -162,7 +168,7 @@ export const ClassesView = {
             name="name" 
             required 
             placeholder="e.g. Grade 1 or Primary 1" 
-            value="${isEdit ? existing.name : ''}"
+            value="${isEdit ? escapeHtml(existing.name || '') : ''}"
             class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none"
           />
         </div>
@@ -174,7 +180,7 @@ export const ClassesView = {
               type="text" 
               name="section" 
               placeholder="e.g. A" 
-              value="${isEdit ? existing.section : 'A'}"
+              value="${isEdit ? escapeHtml(existing.section || 'A') : 'A'}"
               class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none"
             />
           </div>
@@ -184,7 +190,7 @@ export const ClassesView = {
               type="text" 
               name="room" 
               placeholder="e.g. Room 101" 
-              value="${isEdit ? existing.room : ''}"
+              value="${isEdit ? escapeHtml(existing.room || '') : ''}"
               class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none"
             />
           </div>
@@ -205,12 +211,15 @@ export const ClassesView = {
           </div>
           <div>
             <label class="block font-semibold text-slate-700 mb-1">Academic Year</label>
-            <input 
-              type="text" 
+            <select 
               name="academicYear" 
-              value="${isEdit ? existing.academicYear : '2026-2027'}"
+              required
               class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none"
-            />
+            >
+              ${Data.getAcademicYears().map(yr => `
+                <option value="${escapeHtml(yr)}" ${(isEdit ? existing.academicYear : Data.getActiveAcademicYear()) === yr ? 'selected' : ''}>${escapeHtml(yr)}</option>
+              `).join('')}
+            </select>
           </div>
         </div>
 
@@ -219,8 +228,8 @@ export const ClassesView = {
           <select name="teacherId" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none">
             <option value="">-- No Teacher Assigned --</option>
             ${teachers.map(t => `
-              <option value="${t.id}" ${isEdit && existing.teacherId === t.id ? 'selected' : ''}>
-                ${t.fullName} (${t.email})
+              <option value="${escapeHtml(t.id)}" ${isEdit && existing.teacherId === t.id ? 'selected' : ''}>
+                ${escapeHtml(t.teacherCode ? `${t.teacherCode} · ` : '')}${escapeHtml(t.fullName)} (${escapeHtml(t.email || '')})
               </option>
             `).join('')}
           </select>
@@ -237,32 +246,62 @@ export const ClassesView = {
       </form>
     `;
 
-    Components.openModal(content, isEdit ? `Edit Class: ${existing.name}` : 'Create New Class', { maxWidth: 'max-w-md' });
+    Components.openModal(content, isEdit ? `Edit Class: ${escapeHtml(existing.name)}` : 'Create New Class', { maxWidth: 'max-w-md' });
 
     document.getElementById('modal-cancel-cls').addEventListener('click', () => Components.closeModal());
 
-    document.getElementById('class-form').addEventListener('submit', (e) => {
+    const form = document.getElementById('class-form');
+    form.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const formData = new FormData(e.target);
-      const payload = {
-        name: formData.get('name'),
-        section: formData.get('section'),
-        room: formData.get('room'),
-        capacity: formData.get('capacity'),
-        academicYear: formData.get('academicYear'),
-        teacherId: formData.get('teacherId')
-      };
-
-      if (isEdit) {
-        Data.updateClass(existing.id, payload);
-        Components.showToast(`Class ${payload.name} updated successfully.`, 'success');
-      } else {
-        Data.addClass(payload);
-        Components.showToast(`Class ${payload.name} created successfully.`, 'success');
+      const submitBtn = form.querySelector('button[type="submit"]');
+      const originalText = submitBtn ? submitBtn.innerHTML : '';
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.innerHTML = isEdit ? 'Updating Class...' : 'Creating Class...';
       }
 
-      Components.closeModal();
-      this.render(parentContainer);
+      const formData = new FormData(form);
+      const payload = {
+        name: (formData.get('name') || '').trim(),
+        section: (formData.get('section') || 'A').trim(),
+        room: (formData.get('room') || '').trim(),
+        capacity: parseInt(formData.get('capacity'), 10) || 30,
+        academicYear: (formData.get('academicYear') || Data.getActiveAcademicYear() || '2026-2027').trim(),
+        teacherId: (formData.get('teacherId') || '').trim()
+      };
+
+      try {
+        if (isEdit) {
+          await Data.updateClass(existing.id, payload);
+          Components.showToast(`Class ${payload.name} updated successfully.`, 'success');
+        } else {
+          await Data.addClass(payload);
+          Components.showToast(`Class ${payload.name} created successfully.`, 'success');
+        }
+
+        Components.closeModal();
+        this.render(parentContainer);
+      } catch (err) {
+        console.error('Save class error:', err);
+        let errorMsg = 'Failed to save class. Please try again.';
+        const data = err?.data || err?.response?.data;
+        if (data && typeof data === 'object') {
+          const parts = [];
+          for (const [k, v] of Object.entries(data)) {
+            const val = Array.isArray(v) ? v.join(', ') : (typeof v === 'object' ? JSON.stringify(v) : v);
+            parts.push(`${k}: ${val}`);
+          }
+          if (parts.length > 0) errorMsg = parts.join(' | ');
+        } else if (err?.message) {
+          errorMsg = err.message;
+        }
+
+        Components.showToast(`Error: ${errorMsg}`, 'error', 5000);
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.innerHTML = originalText;
+        }
+      }
     });
   },
 
@@ -274,7 +313,7 @@ export const ClassesView = {
     const content = `
       <div class="space-y-4">
         <div class="flex items-center justify-between text-xs text-slate-500 pb-2 border-b border-slate-200">
-          <span>Enrolled Students in <strong>${cls.name}</strong></span>
+          <span>Enrolled Students in <strong>${escapeHtml(cls.name)}</strong></span>
           <span class="font-semibold text-slate-800">${students.length} students</span>
         </div>
         <div class="max-h-80 overflow-y-auto custom-scrollbar border border-slate-200 rounded-lg">
@@ -290,10 +329,10 @@ export const ClassesView = {
             <tbody class="divide-y divide-slate-100">
               ${students.length > 0 ? students.map(s => `
                 <tr class="hover:bg-slate-50">
-                  <td class="py-2 px-3 font-mono font-medium text-blue-600">${s.id}</td>
-                  <td class="py-2 px-3 font-semibold text-slate-800">${s.fullName}</td>
-                  <td class="py-2 px-3">${s.gender}</td>
-                  <td class="py-2 px-3 font-mono text-slate-500">${s.parentPhone}</td>
+                  <td class="py-2 px-3 font-mono font-medium text-blue-600">${escapeHtml(s.id)}</td>
+                  <td class="py-2 px-3 font-semibold text-slate-800">${escapeHtml(s.fullName)}</td>
+                  <td class="py-2 px-3">${escapeHtml(s.gender || '')}</td>
+                  <td class="py-2 px-3 font-mono text-slate-500">${escapeHtml(s.parentPhone || '')}</td>
                 </tr>
               `).join('') : `
                 <tr><td colspan="4" class="p-4 text-center text-slate-400">No students enrolled yet in this class.</td></tr>
@@ -304,7 +343,7 @@ export const ClassesView = {
       </div>
     `;
 
-    Components.openModal(content, `${cls.name} Student Roster`, { maxWidth: 'max-w-xl' });
+    Components.openModal(content, `${escapeHtml(cls.name)} Student Roster`, { maxWidth: 'max-w-xl' });
   },
 
   viewClassSubjects(classId) {
@@ -315,7 +354,7 @@ export const ClassesView = {
     const content = `
       <div class="space-y-4">
         <div class="flex items-center justify-between text-xs text-slate-500 pb-2 border-b border-slate-200">
-          <span>Curriculum Subjects for <strong>${cls.name}</strong></span>
+          <span>Curriculum Subjects for <strong>${escapeHtml(cls.name)}</strong></span>
           <span class="font-semibold text-slate-800">${subjects.length} subjects configured</span>
         </div>
         <div class="border border-slate-200 rounded-lg overflow-hidden">
@@ -330,8 +369,8 @@ export const ClassesView = {
             <tbody class="divide-y divide-slate-100">
               ${subjects.length > 0 ? subjects.map(sub => `
                 <tr>
-                  <td class="py-2 px-3 font-medium text-slate-800">${sub.name}</td>
-                  <td class="py-2 px-3 font-mono text-slate-500">${sub.code || '-'}</td>
+                  <td class="py-2 px-3 font-medium text-slate-800">${escapeHtml(sub.name)}</td>
+                  <td class="py-2 px-3 font-mono text-slate-500">${escapeHtml(sub.code || '-')}</td>
                   <td class="py-2 px-3 text-right tabular-nums font-bold text-slate-700">${sub.maxMarks}</td>
                 </tr>
               `).join('') : `
@@ -343,6 +382,6 @@ export const ClassesView = {
       </div>
     `;
 
-    Components.openModal(content, `${cls.name} Curriculum Subjects`, { maxWidth: 'max-w-md' });
+    Components.openModal(content, `${escapeHtml(cls.name)} Curriculum Subjects`, { maxWidth: 'max-w-md' });
   }
 };

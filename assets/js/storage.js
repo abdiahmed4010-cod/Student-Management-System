@@ -17,8 +17,12 @@ const STORAGE_KEYS = {
   EXPENSES: 'studently_expenses',
   SETTINGS: 'studently_settings',
   SESSION: 'studently_session',
+  ACADEMIC_YEARS: 'studently_academic_years',
   FEE_STRUCTURES: 'studently_fee_structures',
-  INVOICES: 'studently_invoices'
+  MONTHLY_FEE_STRUCTURES: 'studently_monthly_fee_structures',
+  INVOICES: 'studently_invoices',
+  FEE_LEDGER: 'studently_authoritative_fee_ledger',
+  FINANCIAL_OVERVIEW: 'studently_authoritative_financial_overview'
 };
 
 // Initial Seed Data
@@ -144,13 +148,12 @@ function getInitialSeedData() {
     { id: 'STD-1023', fullName: 'Samira Abdirahman Egal', gender: 'Female', dateOfBirth: '2015-02-28', parentPhone: '+252 63 405 5566', classId: 'cls-5', registrationDate: '2026-08-23' }
   ];
 
-  // Users for Authentication and RBAC
+  // Users for Authentication and RBAC (metadata only; passwords must never be stored client-side)
   const users = [
     {
       id: 'usr-1',
       fullName: 'Chief Administrator',
       email: 'admin@alimaama.demo',
-      password: 'Admin123!',
       role: 'ADMIN',
       status: 'Active',
       createdAt: '2025-08-01'
@@ -159,7 +162,6 @@ function getInitialSeedData() {
       id: 'usr-2',
       fullName: 'Ahmed Jama',
       email: 'teacher@alimaama.demo',
-      password: 'Teacher123!',
       role: 'TEACHER',
       teacherId: 'tch-1',
       status: 'Active',
@@ -169,7 +171,6 @@ function getInitialSeedData() {
       id: 'usr-3',
       fullName: 'Fadumo Ali',
       email: 'fadumo.ali@alimaama.demo',
-      password: 'Teacher123!',
       role: 'TEACHER',
       teacherId: 'tch-2',
       status: 'Active',
@@ -508,80 +509,106 @@ export const Storage = {
     }
   },
 
-  // Initialize and seed if empty, and migrate legacy defaults non-destructively
-  init() {
-    const initialized = localStorage.getItem('studently_initialized') || localStorage.getItem('alimaama_initialized');
-    if (!initialized) {
-      this.resetToSeed();
-    } else {
-      const seed = getInitialSeedData();
-
-      // Safe upgrade for missing incomes/expenses collections without resetting existing records
-      if (localStorage.getItem(STORAGE_KEYS.INCOMES) === null) {
-        this.set(STORAGE_KEYS.INCOMES, seed.incomes);
-      }
-      if (localStorage.getItem(STORAGE_KEYS.EXPENSES) === null) {
-        this.set(STORAGE_KEYS.EXPENSES, seed.expenses);
-      }
-
-      // Automatic non-destructive migration to MADARASATUL AL-IMAAM official logo & defaults
-      const settings = this.get(STORAGE_KEYS.SETTINGS);
-      if (settings) {
-        let settingsChanged = false;
-        if (!settings.institutionName || settings.institutionName.includes('STUDENTLY') || settings.institutionName === 'AL-IMAAMA International School') {
-          settings.institutionName = 'MADARASATUL AL-IMAAM';
-          settingsChanged = true;
-        }
-        if (!settings.institutionLogo) {
-          settings.institutionLogo = '/assets/aistudio/image_6159b039.png';
-          settingsChanged = true;
-        }
-        if (settings.contactPhone === '+252 63 440 9988') {
-          settings.contactPhone = '063-4129440';
-          settingsChanged = true;
-        }
-        if (settings.address === '12 Airport Road, Hargeisa') {
-          settings.address = 'Hargeisa, Somaliland';
-          settingsChanged = true;
-        }
-        if (settings.contactEmail === 'admin@studently.demo') {
-          settings.contactEmail = 'admin@alimaama.demo';
-          settingsChanged = true;
-        }
-        if (settingsChanged) {
-          this.set(STORAGE_KEYS.SETTINGS, settings);
-        }
-      }
-
-      const users = this.get(STORAGE_KEYS.USERS, []);
-      let updatedUsers = false;
-      users.forEach(u => {
-        if (u.email === 'admin@studently.demo') {
-          u.email = 'admin@alimaama.demo';
-          updatedUsers = true;
-        } else if (u.email === 'teacher@studently.demo') {
-          u.email = 'teacher@alimaama.demo';
-          updatedUsers = true;
-        }
-      });
-      if (updatedUsers) {
-        this.set(STORAGE_KEYS.USERS, users);
-      }
-      const teachers = this.get(STORAGE_KEYS.TEACHERS, []);
-      let updatedTeachers = false;
-      teachers.forEach(t => {
-        if (t.email === 'teacher@studently.demo') {
-          t.email = 'teacher@alimaama.demo';
-          updatedTeachers = true;
-        }
-      });
-      if (updatedTeachers) {
-        this.set(STORAGE_KEYS.TEACHERS, teachers);
-      }
+  // Initialize clean empty collections without automatic demo data seeding (DEP-13).
+  isProductionMode() {
+    if (typeof globalThis !== 'undefined' && globalThis.__ALIMAAMA_ENV__ === 'production') {
+      return true;
     }
+    try {
+      if (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.PROD === true) {
+        return true;
+      }
+    } catch {
+      // Non-Vite runtime
+    }
+    return false;
   },
 
-  resetToSeed() {
+  isDemoModeEnabled() {
+    // Demo mode is strictly disabled in production and disabled by default everywhere.
+    if (this.isProductionMode()) return false;
+    return Boolean(typeof globalThis !== 'undefined' && globalThis.__ALIMAAMA_ALLOW_DEMO_SEED__ === true);
+  },
+
+  getDefaultSettings() {
+    return {
+      institutionName: 'MADARASATUL AL-IMAAM',
+      institutionLogo: '/assets/aistudio/image_6159b039.png',
+      contactPhone: '063-4129440',
+      contactEmail: '',
+      address: 'Hargeisa, Somaliland',
+      academicYear: '2026-2027',
+      currentTerm: 'Term 1',
+      classFeeMonthly: 45,
+      schoolFeeMonthly: 35,
+      currencySymbol: '$',
+      resultCalcMethod: 'sum',
+      weightedMidterm: 40,
+      weightedFinal: 60
+    };
+  },
+
+  init() {
+    const emptyCollections = [
+      STORAGE_KEYS.CLASSES,
+      STORAGE_KEYS.SUBJECTS,
+      STORAGE_KEYS.TEACHERS,
+      STORAGE_KEYS.STUDENTS,
+      STORAGE_KEYS.USERS,
+      STORAGE_KEYS.ATTENDANCE,
+      STORAGE_KEYS.EXAMINATIONS,
+      STORAGE_KEYS.PAYMENTS,
+      STORAGE_KEYS.PROMOTIONS,
+      STORAGE_KEYS.INCOMES,
+      STORAGE_KEYS.EXPENSES,
+    ];
+
+    emptyCollections.forEach((key) => {
+      if (localStorage.getItem(key) === null) {
+        this.set(key, []);
+      }
+    });
+
+    const settings = this.get(STORAGE_KEYS.SETTINGS);
+    if (!settings) {
+      this.set(STORAGE_KEYS.SETTINGS, this.getDefaultSettings());
+    } else {
+      let settingsChanged = false;
+      if (!settings.institutionName || settings.institutionName.includes('STUDENTLY') || settings.institutionName === 'AL-IMAAMA International School') {
+        settings.institutionName = 'MADARASATUL AL-IMAAM';
+        settingsChanged = true;
+      }
+      if (!settings.institutionLogo) {
+        settings.institutionLogo = '/assets/aistudio/image_6159b039.png';
+        settingsChanged = true;
+      }
+      if (settings.contactPhone === '+252 63 440 9988') {
+        settings.contactPhone = '063-4129440';
+        settingsChanged = true;
+      }
+      if (settings.address === '12 Airport Road, Hargeisa') {
+        settings.address = 'Hargeisa, Somaliland';
+        settingsChanged = true;
+      }
+      if (settings.contactEmail === 'admin@studently.demo' || settings.contactEmail === 'admin@alimaama.demo') {
+        settings.contactEmail = '';
+        settingsChanged = true;
+      }
+      if (settingsChanged) {
+        this.set(STORAGE_KEYS.SETTINGS, settings);
+      }
+    }
+
+    localStorage.setItem('alimaama_initialized', 'true');
+  },
+
+  resetToSeed(options = {}) {
+    if (this.isProductionMode()) {
+      throw new Error('Demo data seeding is strictly prohibited in production.');
+    }
+    if (!options || options.allowDemoSeed !== true) {
+      throw new Error('Demo data seeding is disabled by default and requires explicit non-production opt-in.');
+    }
     const seed = getInitialSeedData();
     this.set(STORAGE_KEYS.CLASSES, seed.classes);
     this.set(STORAGE_KEYS.SUBJECTS, seed.subjects);
@@ -594,8 +621,8 @@ export const Storage = {
     this.set(STORAGE_KEYS.PROMOTIONS, seed.promotions);
     this.set(STORAGE_KEYS.INCOMES, seed.incomes);
     this.set(STORAGE_KEYS.EXPENSES, seed.expenses);
-    this.set(STORAGE_KEYS.SETTINGS, seed.settings);
-    localStorage.setItem('studently_initialized', 'true');
+    this.set(STORAGE_KEYS.SETTINGS, { ...seed.settings, contactEmail: '' });
+    localStorage.setItem('alimaama_initialized', 'true');
   },
 
   // Generates next formatted Student ID, e.g. STD-1024

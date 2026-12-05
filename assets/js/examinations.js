@@ -1,6 +1,7 @@
 /**
- * AL-IMAAMA - Examinations & Marks Entry Spreadsheet
- * High-density Excel-like grid with dynamic subject columns, optional Activity, auto totals, and keyboard navigation.
+ * AL-IMAAMA - Examinations & Single-Subject Marks Entry
+ * Single-subject marks entry workflow for Midterm, Final, and Other Examinations.
+ * Supports decimal marks, keyboard navigation, live totals/percentages, and backend persistence.
  */
 
 import { Data } from './data.js';
@@ -10,13 +11,29 @@ import { Components } from './components.js';
 import { I18n } from './i18n.js';
 
 let currentClassId = '';
-let currentExamType = 'Midterm'; // 'Midterm' or 'Final'
-let currentAcademicYear = '2026-2027';
-let currentTerm = 'Term 1';
-let currentSubjectFilter = '';
+let currentSubjectId = '';
+let currentExamType = 'Midterm'; // 'Midterm' | 'Final' | 'Other'
+let currentExamName = '';
+let currentAcademicYear = null;
 let spreadsheetSearch = '';
-let marksState = {}; // { [studentId]: { [subId]: number, activity: number|null, total: number } }
+let marksState = {}; // { [studentId]: number | null }
+let invalidCells = {}; // { [studentId]: string }
 let hasUnsavedChanges = false;
+let isSaving = false;
+
+function formatNumber(val) {
+  if (val === null || val === undefined || Number.isNaN(val)) return '0';
+  const rounded = Math.round(Number(val) * 100) / 100;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2).replace(/\.?0+$/, '');
+}
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
 
 export const ExaminationsView = {
   selectClass(classId) {
@@ -26,28 +43,40 @@ export const ExaminationsView = {
       return false;
     }
     currentClassId = classId;
-    currentSubjectFilter = '';
+    currentSubjectId = '';
     marksState = {};
+    invalidCells = {};
     hasUnsavedChanges = false;
     return true;
   },
 
   selectSubject(subjectId) {
-    if (!subjectId) {
-      currentSubjectFilter = '';
-      marksState = {};
-      hasUnsavedChanges = false;
-      return true;
-    }
+    if (!subjectId) return false;
     const user = Auth.getCurrentUser();
     if (user && !Permissions.canAccessSubjectMarks(user, currentClassId, subjectId)) {
       Components.showToast('Access denied: This subject is not assigned to your teaching profile.', 'warning', 3500);
       return false;
     }
-    currentSubjectFilter = subjectId;
+    currentSubjectId = subjectId;
     marksState = {};
+    invalidCells = {};
     hasUnsavedChanges = false;
     return true;
+  },
+
+  resetExamType(defaultType = 'Midterm') {
+    if (!hasUnsavedChanges) {
+      currentExamType = defaultType || 'Midterm';
+      if (currentExamType !== 'Other') {
+        currentExamName = '';
+      }
+    }
+  },
+
+  getExamTypeDisplayLabel(examType, examName = '') {
+    if (examType === 'Midterm') return I18n.t('examinations.midterm', 'Midterm Examination');
+    if (examType === 'Final') return I18n.t('examinations.final', 'Final Examination');
+    return examName ? `Other Examination — ${examName}` : 'Other Examination';
   },
 
   render(container) {
@@ -67,8 +96,19 @@ export const ExaminationsView = {
 
     const isAdmin = Permissions.isAdmin(user);
     const classes = Data.getClasses();
+    const configuredYears = Data.getAcademicYears();
+    if (!currentAcademicYear) {
+      currentAcademicYear = Data.getActiveAcademicYear();
+    }
+    const yearOptions = [...configuredYears];
+    if (currentAcademicYear && !yearOptions.includes(currentAcademicYear)) {
+      yearOptions.unshift(currentAcademicYear);
+    }
+    const settings = Data.getSettings();
+    if (!currentAcademicYear && settings.academicYear) {
+      currentAcademicYear = settings.academicYear;
+    }
 
-    // Determine classes available to user (teachers require BOTH assigned class AND >=1 assigned subject in that class)
     let availableClasses = classes;
     if (!isAdmin) {
       availableClasses = classes.filter(c => Permissions.canAccessClassMarks(user, c.id));
@@ -93,254 +133,285 @@ export const ExaminationsView = {
       currentClassId = availableClasses[0].id;
     }
 
-    const currentClass = classes.find(c => c.id === currentClassId);
+    const currentClass = classes.find(c => c.id === currentClassId) || null;
     const allClassSubjects = currentClassId ? Data.getSubjectsByClass(currentClassId) : [];
     let scopedSubjects = allClassSubjects;
-
-    // For teachers, display ONLY subjects officially assigned to them in that class
     if (!isAdmin) {
       const assignedSubs = Permissions.getTeacherAssignedSubjectIds(user);
       scopedSubjects = allClassSubjects.filter(s => assignedSubs.includes(s.id));
     }
 
-    if (currentSubjectFilter && !scopedSubjects.some(s => s.id === currentSubjectFilter)) {
-      currentSubjectFilter = '';
+    // Single subject only: auto-select first available subject if none or invalid
+    if (!currentSubjectId || !scopedSubjects.some(s => s.id === currentSubjectId)) {
+      currentSubjectId = scopedSubjects.length > 0 ? scopedSubjects[0].id : '';
+      marksState = {};
+      invalidCells = {};
+      hasUnsavedChanges = false;
     }
-    const subjects = currentSubjectFilter ? scopedSubjects.filter(s => s.id === currentSubjectFilter) : scopedSubjects;
 
-    const canSaveMarks =
+    const selectedSubject = scopedSubjects.find(s => s.id === currentSubjectId) || null;
+    const maxMarks = selectedSubject ? (parseFloat(selectedSubject.maxMarks) || 100) : 100;
+
+    const canEditSelectedSubject = Boolean(
+      selectedSubject &&
       (Permissions.hasPermission(user, 'examinations', 'add') || Permissions.hasPermission(user, 'examinations', 'edit')) &&
-      (isAdmin || Permissions.canAccessClassMarks(user, currentClassId)) &&
-      subjects.length > 0;
+      (isAdmin || Permissions.canEditSubjectMarks(user, currentClassId, selectedSubject.id))
+    );
 
-    // Only load students belonging to the validated class
-    let students = currentClassId && (isAdmin || Permissions.canAccessClassMarks(user, currentClassId))
+    const allClassStudents = currentClassId && (isAdmin || Permissions.canAccessClassMarks(user, currentClassId))
       ? Data.getStudentsByClass(currentClassId)
       : [];
 
-    // Filter students by local search if provided
+    // Sync marksState against full class roster so search filtering never drops unsaved edits
+    this.syncMarksState(currentClassId, currentSubjectId, currentExamType, currentExamName, currentAcademicYear, allClassStudents, user);
+
+    let visibleStudents = allClassStudents;
     if (spreadsheetSearch) {
-      const q = spreadsheetSearch.toLowerCase();
-      students = students.filter(s => s.fullName.toLowerCase().includes(q) || s.id.toLowerCase().includes(q));
+      const q = spreadsheetSearch.trim().toLowerCase();
+      visibleStudents = allClassStudents.filter(s =>
+        (s.fullName || '').toLowerCase().includes(q) ||
+        (s.admissionNumber || '').toLowerCase().includes(q)
+      );
     }
 
-    // Load or initialize examination record (strictly passes requesting user for backend-style data isolation)
-    this.syncMarksState(currentClassId, currentExamType, currentAcademicYear, currentTerm, subjects, students, isAdmin, user);
+    const summary = this.computeExamSummary(allClassStudents, maxMarks);
+    const hasInvalidCells = Object.keys(invalidCells).length > 0;
+    const missingOtherName = currentExamType === 'Other' && !currentExamName.trim();
 
     container.innerHTML = `
-      <div class="space-y-6">
+      <div class="space-y-5">
         <!-- Module Header -->
         <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
-            <div class="flex items-center gap-3">
-              <h1 class="text-2xl font-bold tracking-tight text-slate-900">${I18n.t('examinations.title')}</h1>
-              ${hasUnsavedChanges ? `
-                <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200">
-                  <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span> ${I18n.t('examinations.unsavedBadge')}
+            <div class="flex flex-wrap items-center gap-3">
+              <h1 class="text-2xl font-bold tracking-tight text-slate-900">${I18n.t('examinations.title', 'Examinations & Marks Entry')}</h1>
+              ${isSaving ? `
+                <span id="marks-save-status" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200">
+                  <span class="w-1.5 h-1.5 rounded-full bg-blue-600 animate-pulse"></span> Saving…
+                </span>
+              ` : hasUnsavedChanges ? `
+                <span id="marks-save-status" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-300">
+                  <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span> ${I18n.t('examinations.unsavedBadge', 'Unsaved Changes')}
                 </span>
               ` : `
-                <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                  <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> ${I18n.t('examinations.savedBadge')}
+                <span id="marks-save-status" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  <span class="w-1.5 h-1.5 rounded-full bg-emerald-600"></span> ${I18n.t('examinations.savedBadge', 'Saved')}
                 </span>
               `}
             </div>
-            <p class="text-sm text-slate-500 mt-1">${isAdmin ? I18n.t('examinations.sub') : 'Enter and manage examination marks strictly for your assigned subjects and classes.'}</p>
+            <p class="text-sm text-slate-500 mt-1">${isAdmin ? 'Select a class, single subject, examination type, and academic year to enter student marks.' : 'Enter and manage examination marks strictly for your assigned class and subject.'}</p>
           </div>
 
           <div class="flex items-center gap-2">
-            ${canSaveMarks ? `
-              <button id="save-marks-btn" class="flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm transition-colors">
-                ${Components.icon('check-circle', 'w-4 h-4')} ${I18n.t('examinations.saveMarks')}
+            ${canEditSelectedSubject ? `
+              <button id="save-marks-btn" ${isSaving ? 'disabled' : ''} class="flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-800 hover:bg-blue-900 disabled:opacity-60 rounded-lg shadow-sm transition-colors">
+                ${Components.icon('check-circle', 'w-4 h-4')} ${isSaving ? 'Saving…' : `Save ${currentExamType === 'Other' && currentExamName ? escapeHtml(currentExamName) : (currentExamType === 'Final' ? 'Final' : 'Midterm')} Marks`}
               </button>
             ` : ''}
           </div>
         </div>
 
-        <!-- Filter Bar -->
-        <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-4">
-          <div class="flex flex-wrap items-center gap-3">
+        <!-- Filter Bar (Single-Subject, No Term) -->
+        <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-xs space-y-4">
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 gap-3">
             <div>
-              <label class="block text-[11px] font-semibold text-slate-500 mb-1">${I18n.t('examinations.classLabel')}</label>
-              <select id="exam-class-select" class="py-2 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-semibold text-slate-800">
+              <label for="exam-class-select" class="block text-[11px] font-semibold text-slate-600 mb-1">Class <span class="text-rose-500">*</span></label>
+              <select id="exam-class-select" class="w-full py-2 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-700 font-semibold text-slate-900">
                 ${availableClasses.map(c => `
-                  <option value="${c.id}" ${currentClassId === c.id ? 'selected' : ''}>
-                    ${c.name}
+                  <option value="${escapeHtml(c.id)}" ${currentClassId === c.id ? 'selected' : ''}>
+                    ${escapeHtml(c.name)}
                   </option>
                 `).join('')}
               </select>
             </div>
 
             <div>
-              <label class="block text-[11px] font-semibold text-slate-500 mb-1">${I18n.t('nav.subjects', 'Subject')}:</label>
-              <select id="exam-subject-select" class="py-2 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-medium text-slate-800">
-                <option value="">${isAdmin ? `All Subjects (${scopedSubjects.length})` : `All My Assigned Subjects (${scopedSubjects.length})`}</option>
-                ${scopedSubjects.map(sub => `
-                  <option value="${sub.id}" ${currentSubjectFilter === sub.id ? 'selected' : ''}>${sub.name}</option>
+              <label for="exam-subject-select" class="block text-[11px] font-semibold text-slate-600 mb-1">Subject <span class="text-rose-500">*</span></label>
+              <select id="exam-subject-select" class="w-full py-2 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-700 font-semibold text-slate-900">
+                ${scopedSubjects.length > 0 ? scopedSubjects.map(sub => `
+                  <option value="${escapeHtml(sub.id)}" ${currentSubjectId === sub.id ? 'selected' : ''}>${escapeHtml(sub.name)} (Max: ${escapeHtml(sub.maxMarks)})</option>
+                `).join('') : '<option value="">No subjects configured</option>'}
+              </select>
+            </div>
+
+            <div>
+              <label for="exam-type-select" class="block text-[11px] font-semibold text-slate-600 mb-1">Examination Type <span class="text-rose-500">*</span></label>
+              <select id="exam-type-select" class="w-full py-2 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-700 font-semibold text-slate-900">
+                <option value="Midterm" ${currentExamType === 'Midterm' ? 'selected' : ''}>Midterm Examination</option>
+                <option value="Final" ${currentExamType === 'Final' ? 'selected' : ''}>Final Examination</option>
+                <option value="Other" ${currentExamType === 'Other' ? 'selected' : ''}>Other Examination</option>
+              </select>
+            </div>
+
+            <div>
+              <label for="exam-year-select" class="block text-[11px] font-semibold text-slate-600 mb-1">Academic Year <span class="text-rose-500">*</span></label>
+              <select 
+                id="exam-year-select" 
+                class="w-full py-2 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-700 font-semibold text-slate-900"
+              >
+                ${yearOptions.map(y => `
+                  <option value="${escapeHtml(y)}" ${y === currentAcademicYear ? 'selected' : ''}>${escapeHtml(y)}</option>
                 `).join('')}
               </select>
             </div>
 
-            <div>
-              <label class="block text-[11px] font-semibold text-slate-500 mb-1">${I18n.t('examinations.examType')}</label>
-              <select id="exam-type-select" class="py-2 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-semibold text-slate-800">
-                <option value="Midterm" ${currentExamType === 'Midterm' ? 'selected' : ''}>${I18n.t('examinations.midterm')}</option>
-                <option value="Final" ${currentExamType === 'Final' ? 'selected' : ''}>${I18n.t('examinations.final')}</option>
-              </select>
-            </div>
-
-            <div>
-              <label class="block text-[11px] font-semibold text-slate-500 mb-1">${I18n.t('examinations.academicYear')}</label>
-              <input 
-                type="text" 
-                id="exam-year-input" 
-                value="${currentAcademicYear}" 
-                class="py-2 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-medium text-slate-800 w-28"
-              />
-            </div>
-
-            <div>
-              <label class="block text-[11px] font-semibold text-slate-500 mb-1">${I18n.t('examinations.term')}</label>
-              <select id="exam-term-select" class="py-2 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-medium text-slate-800">
-                <option value="Term 1" ${currentTerm === 'Term 1' ? 'selected' : ''}>Term 1</option>
-                <option value="Term 2" ${currentTerm === 'Term 2' ? 'selected' : ''}>Term 2</option>
-                <option value="Term 3" ${currentTerm === 'Term 3' ? 'selected' : ''}>Term 3</option>
-              </select>
-            </div>
+            ${currentExamType === 'Other' ? `
+              <div id="exam-name-wrapper">
+                <label for="exam-name-input" class="block text-[11px] font-semibold text-slate-600 mb-1">Examination Name <span class="text-rose-500">*</span></label>
+                <input 
+                  type="text" 
+                  id="exam-name-input" 
+                  value="${escapeHtml(currentExamName)}" 
+                  placeholder="e.g. Monthly Test, Quran Examination"
+                  class="w-full py-2 px-3 text-xs bg-white border ${missingOtherName ? 'border-amber-400 ring-1 ring-amber-300' : 'border-slate-200'} rounded-lg focus:ring-2 focus:ring-blue-700 font-medium text-slate-900"
+                />
+              </div>
+            ` : `
+              <!-- In-sheet Search in 5th slot when Midterm/Final -->
+              <div>
+                <label for="sheet-search-input" class="block text-[11px] font-semibold text-slate-600 mb-1">Find Student</label>
+                <div class="relative">
+                  <span class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+                    ${Components.icon('search', 'w-3.5 h-3.5')}
+                  </span>
+                  <input 
+                    type="text" 
+                    id="sheet-search-input" 
+                    placeholder="Name or Student ID..." 
+                    value="${escapeHtml(spreadsheetSearch)}"
+                    class="w-full pl-8 pr-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-700 text-slate-800"
+                  />
+                </div>
+              </div>
+            `}
           </div>
 
-          <!-- In-sheet Search -->
-          <div class="relative w-full sm:w-64">
-            <span class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
-              ${Components.icon('search', 'w-3.5 h-3.5')}
-            </span>
-            <input 
-              type="text" 
-              id="sheet-search-input" 
-              placeholder="${I18n.t('examinations.searchInSheet')}" 
-              value="${spreadsheetSearch}"
-              class="w-full pl-8 pr-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 text-slate-800"
-            />
-          </div>
+          ${currentExamType === 'Other' ? `
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-slate-100">
+              <p class="text-[11px] ${missingOtherName ? 'text-amber-700 font-semibold' : 'text-slate-500'}">
+                ${missingOtherName ? 'Enter a custom Examination Name (e.g., Monthly Test, Quran Examination, Practical Examination) before saving.' : `Custom examination: <strong>${escapeHtml(currentExamName)}</strong>`}
+              </p>
+              <div class="relative w-full sm:w-64">
+                <span class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+                  ${Components.icon('search', 'w-3.5 h-3.5')}
+                </span>
+                <input 
+                  type="text" 
+                  id="sheet-search-input" 
+                  placeholder="Name or Student ID..." 
+                  value="${escapeHtml(spreadsheetSearch)}"
+                  class="w-full pl-8 pr-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-700 text-slate-800"
+                />
+              </div>
+            </div>
+          ` : ''}
         </div>
 
-        <!-- Spreadsheet Container -->
+        <!-- Single-Subject Context Heading -->
+        ${selectedSubject ? `
+          <div class="bg-blue-950 text-white rounded-xl border border-blue-900 shadow-xs p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-4 flex-1">
+              <div>
+                <span class="text-[10px] uppercase tracking-wider text-amber-300 font-bold block">Class</span>
+                <span class="text-sm font-bold text-white">${escapeHtml(currentClass ? currentClass.name : '—')}</span>
+              </div>
+              <div>
+                <span class="text-[10px] uppercase tracking-wider text-amber-300 font-bold block">Subject</span>
+                <span class="text-sm font-bold text-white">${escapeHtml(selectedSubject.name)}</span>
+              </div>
+              <div>
+                <span class="text-[10px] uppercase tracking-wider text-amber-300 font-bold block">Examination Type</span>
+                <span class="text-sm font-bold text-white">${escapeHtml(this.getExamTypeDisplayLabel(currentExamType, currentExamName))}</span>
+              </div>
+              <div>
+                <span class="text-[10px] uppercase tracking-wider text-amber-300 font-bold block">Academic Year</span>
+                <span class="text-sm font-bold text-white">${escapeHtml(currentAcademicYear)}</span>
+              </div>
+            </div>
+            <div class="flex items-center gap-3 bg-blue-900/90 border border-amber-400/40 rounded-lg px-4 py-2 shrink-0">
+              <span class="text-[11px] font-semibold uppercase tracking-wider text-amber-300">Maximum Marks</span>
+              <span class="text-lg font-extrabold text-white tabular-nums" id="context-max-marks">${formatNumber(maxMarks)}</span>
+            </div>
+          </div>
+        ` : `
+          <div class="p-6 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900">
+            No subjects are configured for <strong>${escapeHtml(currentClass ? currentClass.name : 'this class')}</strong>. Add a subject in the Subjects module before entering marks.
+          </div>
+        `}
+
+        ${hasInvalidCells ? `
+          <div id="marks-validation-banner" class="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 flex items-center gap-2" role="alert">
+            ${Components.icon('alert-circle', 'w-4 h-4 text-rose-600 shrink-0')}
+            <span>One or more marks are invalid (must be between 0 and ${formatNumber(maxMarks)}). Fix highlighted cells before saving.</span>
+          </div>
+        ` : ''}
+
+        <!-- Single-Subject Marks Entry Table -->
         <div class="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-          <div class="p-3 bg-slate-50/80 border-b border-slate-200 flex items-center justify-between text-xs text-slate-500">
-            <span>
-              ${I18n.t('classes.title')}: <strong class="text-slate-900">${currentClass ? currentClass.name : ''}</strong> · 
-              ${isAdmin ? I18n.t('classes.subjects') : 'Assigned Subjects'}: <strong class="text-slate-900">${subjects.length}</strong> · 
-              ${I18n.t('nav.students')}: <strong class="text-slate-900">${students.length}</strong>
-            </span>
-            <span class="text-[11px] text-slate-400">Tip: Use Arrow keys or Enter/Tab to navigate cells smoothly.</span>
+          <div class="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
+            <div class="flex flex-wrap items-center gap-4">
+              <span>Students Shown: <strong class="text-slate-900 tabular-nums">${visibleStudents.length}</strong> / <strong class="text-slate-900 tabular-nums">${allClassStudents.length}</strong></span>
+              <span>Graded: <strong class="text-blue-800 tabular-nums" id="summary-graded-count">${summary.gradedCount}</strong></span>
+              <span>Total Obtained: <strong class="text-slate-900 tabular-nums" id="summary-total-marks">${formatNumber(summary.totalObtained)}</strong> / <strong class="text-slate-600 tabular-nums" id="summary-max-possible">${formatNumber(summary.maxPossible)}</strong></span>
+              <span>Overall Percentage: <strong class="text-emerald-700 tabular-nums" id="summary-percentage">${summary.percentage}%</strong></span>
+            </div>
+            <span class="text-[11px] text-slate-400">Tip: Use Up/Down Arrow keys, Enter, or Tab to move between students.</span>
           </div>
 
-          <div class="overflow-x-auto custom-scrollbar">
-            <table class="w-full text-left text-xs text-slate-700 border-collapse" id="marks-table">
-              <thead class="bg-slate-100/90 text-slate-800 font-semibold border-b border-slate-200">
+          <div class="max-w-full max-h-[65vh] overflow-x-auto overflow-y-auto custom-scrollbar" id="marks-table-scroll">
+            <table class="w-full text-left text-xs text-slate-700 border-separate border-spacing-0" id="marks-table">
+              <thead class="bg-blue-900 text-white font-semibold">
                 <tr>
-                  <th class="py-3 px-3 w-12 text-center border-r border-slate-200">#</th>
-                  <th class="py-3 px-3 w-28 border-r border-slate-200">${I18n.t('students.studentId')}</th>
-                  <th class="py-3 px-4 min-w-[160px] border-r border-slate-200">${I18n.t('students.fullName')}</th>
-                  
-                  <!-- Dynamic Configured Subject Columns with Max Marks -->
-                  ${subjects.map(sub => `
-                    <th class="py-3 px-3 text-center min-w-[110px] border-r border-slate-200">
-                      <div>${sub.name}</div>
-                      <span class="text-[10px] text-slate-400 font-normal">${I18n.t('examinations.maxHeader')}: ${sub.maxMarks}</span>
-                    </th>
-                  `).join('')}
-
-                  ${isAdmin ? `
-                    <!-- Optional Activity Column (Admin Only) -->
-                    <th class="py-3 px-3 text-center min-w-[90px] border-r border-slate-200 bg-blue-50/40">
-                      <div class="text-blue-900">${I18n.t('examinations.activity')}</div>
-                      <span class="text-[10px] text-blue-600/70 font-normal">${I18n.t('examinations.activityOptional')}</span>
-                    </th>
-                  ` : ''}
-
-                  <!-- Total Column -->
-                  <th class="py-3 px-4 text-right min-w-[100px] bg-slate-50 font-bold text-slate-900">
-                    <div>${isAdmin ? I18n.t('examinations.total') : 'Assigned Total'}</div>
-                    <span class="text-[10px] text-slate-400 font-normal">${I18n.t('examinations.autoSum')}</span>
+                  <th class="sticky top-0 z-20 py-3 px-4 w-16 text-center border-b border-blue-950 bg-blue-900">#</th>
+                  <th class="sticky top-0 z-20 py-3 px-4 w-40 border-b border-blue-950 bg-blue-900">Student ID</th>
+                  <th class="sticky top-0 z-20 py-3 px-4 border-b border-blue-950 bg-blue-900">Full Name</th>
+                  <th class="sticky top-0 z-20 py-3 px-4 w-56 text-center border-b border-blue-950 bg-blue-900">
+                    <div>${selectedSubject ? escapeHtml(selectedSubject.name) : 'Marks'}</div>
+                    <span class="text-[10px] text-amber-300 font-normal">Max: ${formatNumber(maxMarks)}</span>
                   </th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-slate-200">
-                ${students.length > 0 ? students.map((s, rowIdx) => {
-                  const studentMarks = marksState[s.id] || { activity: null, total: 0 };
-
+                ${selectedSubject && visibleStudents.length > 0 ? visibleStudents.map((s, rowIdx) => {
+                  const score = marksState[s.id] !== undefined && marksState[s.id] !== null ? marksState[s.id] : '';
+                  const cellErr = invalidCells[s.id] || '';
                   return `
-                    <tr class="hover:bg-slate-50/60 transition-colors" data-row="${rowIdx}">
-                      <td class="py-2.5 px-3 text-center text-slate-400 tabular-nums border-r border-slate-200 bg-slate-50/30">${rowIdx + 1}</td>
-                      <td class="py-2.5 px-3 font-mono font-medium text-blue-600 border-r border-slate-200">${s.id}</td>
-                      <td class="py-2.5 px-4 font-semibold text-slate-900 border-r border-slate-200 truncate max-w-[200px]" title="${s.fullName}">
-                        ${s.fullName}
-                      </td>
-
-                      <!-- Configured Subject Mark Inputs -->
-                      ${subjects.map((sub, colIdx) => {
-                        const score = studentMarks[sub.id] !== undefined && studentMarks[sub.id] !== null ? studentMarks[sub.id] : '';
-                        const canEditSubject = canSaveMarks && Permissions.canEditSubjectMarks(user, currentClassId, sub.id);
-
-                        return `
-                          <td class="p-1 border-r border-slate-200 text-center relative group">
-                            <input 
-                              type="number" 
-                              min="0" 
-                              max="${sub.maxMarks}"
-                              step="1"
-                              placeholder="—"
-                              value="${score}"
-                              data-student-id="${s.id}"
-                              data-subject-id="${sub.id}"
-                              data-max="${sub.maxMarks}"
-                              data-row="${rowIdx}"
-                              data-col="${colIdx}"
-                              ${!canEditSubject ? `disabled title="${I18n.t('examinations.onlyAssignedCanGrade')}"` : ''}
-                              class="spreadsheet-cell mark-input w-full h-8 text-center text-xs font-semibold tabular-nums rounded border ${
-                                !canEditSubject ? 'bg-slate-100 text-slate-400 cursor-not-allowed border-slate-200' : 'bg-white border-slate-200 text-slate-900 focus:border-blue-600'
-                              }"
-                            />
-                            ${!canEditSubject ? `
-                              <div class="absolute right-1.5 top-1/2 -translate-y-1/2 pointer-events-none opacity-40">
-                                ${Components.icon('lock', 'w-3 h-3 text-slate-400')}
-                              </div>
-                            ` : ''}
-                          </td>
-                        `;
-                      }).join('')}
-
-                      ${isAdmin ? `
-                        <!-- Optional Activity Input (Admin Only) -->
-                        <td class="p-1 border-r border-slate-200 text-center bg-blue-50/20">
-                          <input 
-                            type="number" 
-                            min="0" 
-                            max="20"
-                            step="1"
+                    <tr class="hover:bg-slate-50/80 transition-colors" data-row="${rowIdx}">
+                      <td class="py-2.5 px-4 text-center text-slate-500 tabular-nums border-b border-slate-100">${rowIdx + 1}</td>
+                      <td class="py-2.5 px-4 font-mono font-semibold text-blue-800 border-b border-slate-100 whitespace-nowrap">${escapeHtml(s.admissionNumber || '—')}</td>
+                      <td class="py-2.5 px-4 font-semibold text-slate-900 border-b border-slate-100">${escapeHtml(s.fullName)}</td>
+                      <td class="py-2 px-4 text-center border-b border-slate-100">
+                        <div class="flex flex-col items-center gap-1">
+                          <input
+                            type="number"
+                            min="0"
+                            max="${escapeHtml(maxMarks)}"
+                            step="0.01"
                             placeholder="—"
-                            value="${studentMarks.activity !== null && studentMarks.activity !== undefined ? studentMarks.activity : ''}"
-                            data-student-id="${s.id}"
-                            data-is-activity="true"
-                            data-max="20"
+                            value="${escapeHtml(score)}"
+                            data-student-id="${escapeHtml(s.id)}"
+                            data-subject-id="${escapeHtml(selectedSubject.id)}"
+                            data-max="${escapeHtml(maxMarks)}"
                             data-row="${rowIdx}"
-                            data-col="${subjects.length}"
-                            ${!canSaveMarks ? 'disabled' : ''}
-                            class="spreadsheet-cell activity-input w-full h-8 text-center text-xs font-semibold tabular-nums rounded border border-blue-200/80 ${canSaveMarks ? 'bg-white text-blue-900' : 'bg-slate-100 text-slate-400 cursor-not-allowed'}"
+                            aria-label="Marks for ${escapeHtml(s.fullName)}"
+                            ${!canEditSelectedSubject ? 'disabled' : ''}
+                            class="spreadsheet-cell mark-input w-32 h-8 text-center text-xs font-semibold tabular-nums rounded-lg border ${
+                              cellErr
+                                ? 'border-rose-500 bg-rose-50 text-rose-900'
+                                : !canEditSelectedSubject
+                                ? 'bg-slate-100 text-slate-400 cursor-not-allowed border-slate-200'
+                                : 'bg-white border-slate-300 text-slate-900 focus:border-blue-700 focus:ring-2 focus:ring-blue-600/20'
+                            }"
                           />
-                        </td>
-                      ` : ''}
-
-                      <!-- Auto Computed Total -->
-                      <td class="py-2.5 px-4 text-right tabular-nums font-bold text-slate-900 bg-slate-50/50" id="total-${s.id}">
-                        ${studentMarks.total || 0}
+                          ${cellErr ? `<span class="text-[10px] text-rose-600 font-medium" data-error-for="${escapeHtml(s.id)}">${escapeHtml(cellErr)}</span>` : ''}
+                        </div>
                       </td>
                     </tr>
                   `;
                 }).join('') : `
                   <tr>
-                    <td colspan="${subjects.length + (isAdmin ? 5 : 4)}" class="p-8 text-center text-slate-400">
-                      No student records found in this class roster.
+                    <td colspan="4" class="p-8 text-center text-slate-400">
+                      ${!selectedSubject ? 'Select a subject to load the marks entry sheet.' : 'No students match the selected class or search filter.'}
                     </td>
                   </tr>
                 `}
@@ -348,81 +419,104 @@ export const ExaminationsView = {
             </table>
           </div>
 
-          <div class="px-4 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-xs text-slate-500">
-            <span>Exam marks are bound to: <strong>${currentExamType} Exam (${currentAcademicYear} - ${currentTerm})</strong></span>
-            <span>Unsaved progress is safely cached during active editing.</span>
+          <div class="px-4 py-3 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+            <span>
+              Bound to: <strong class="text-slate-800">${escapeHtml(selectedSubject ? selectedSubject.name : '—')}</strong> ·
+              <strong class="text-slate-800">${escapeHtml(this.getExamTypeDisplayLabel(currentExamType, currentExamName))}</strong> ·
+              <strong class="text-slate-800">${escapeHtml(currentAcademicYear)}</strong>
+            </span>
+            <span>Saving updates only this subject and preserves all other subject examinations.</span>
           </div>
         </div>
       </div>
     `;
 
-    this.bindEvents(container, subjects, students, user, isAdmin);
+    this.bindEvents(container, selectedSubject, allClassStudents, user);
   },
 
-  syncMarksState(classId, examType, academicYear, term, subjects, students, isAdmin = true, user = null) {
-    if (!classId) return;
+  syncMarksState(classId, subjectId, examType, examName, academicYear, students, user = null) {
+    if (!classId || !subjectId) return;
+    if (hasUnsavedChanges) return;
 
     const currentUser = user || Auth.getCurrentUser();
-    const exams = Data.getExaminations({ classId, examType, academicYear, term }, currentUser);
-    const existingExam = exams.length > 0 ? exams[0] : null;
+    const exams = Data.getExaminations(
+      {
+        classId,
+        subjectId,
+        examType,
+        examName: examType === 'Other' ? examName.trim() : '',
+        academicYear,
+      },
+      currentUser
+    );
 
-    if (!hasUnsavedChanges) {
-      marksState = {};
-      students.forEach(s => {
-        const stored = existingExam && existingExam.marks ? existingExam.marks[s.id] : null;
-        if (stored) {
-          if (isAdmin && !currentSubjectFilter) {
-            marksState[s.id] = { ...stored };
-          } else {
-            // Strictly scope copied fields to visible assigned subjects; teachers never receive activity
-            marksState[s.id] = {
-              activity: isAdmin && stored.activity !== undefined ? stored.activity : null,
-              total: 0
-            };
-            subjects.forEach(sub => {
-              marksState[s.id][sub.id] = stored[sub.id] !== undefined ? stored[sub.id] : null;
-            });
-          }
-        } else {
-          marksState[s.id] = { activity: null, total: 0 };
-          subjects.forEach(sub => {
-            marksState[s.id][sub.id] = null;
-          });
-        }
-        this.computeRowTotal(s.id, subjects, isAdmin);
-      });
-    }
-  },
+    const existingExam = exams.find(e => {
+      if (e.subjectId && e.subjectId !== subjectId) return false;
+      if (examType === 'Other') {
+        return String(e.examName || '').trim().toLowerCase() === examName.trim().toLowerCase();
+      }
+      return true;
+    }) || null;
 
-  computeRowTotal(studentId, subjects, isAdmin = true) {
-    const studentMarks = marksState[studentId];
-    if (!studentMarks) return 0;
-
-    let sum = 0;
-    subjects.forEach(sub => {
-      const val = parseFloat(studentMarks[sub.id]);
-      if (!isNaN(val)) sum += val;
+    marksState = {};
+    invalidCells = {};
+    students.forEach(s => {
+      const stored = existingExam && existingExam.marks ? existingExam.marks[s.id] : null;
+      const val = stored && stored[subjectId] !== undefined && stored[subjectId] !== null ? stored[subjectId] : null;
+      marksState[s.id] = val;
     });
-
-    // Activity is only visible/summed for Admins (or when numeric)
-    if (isAdmin && studentMarks.activity !== null && studentMarks.activity !== undefined && !isNaN(studentMarks.activity)) {
-      sum += parseFloat(studentMarks.activity);
-    }
-
-    studentMarks.total = sum;
-    return sum;
   },
 
-  bindEvents(container, subjects, students, user = Auth.getCurrentUser(), isAdmin = Permissions.isAdmin(user)) {
-    // Class dropdown
+  computeExamSummary(students, maxMarks) {
+    let gradedCount = 0;
+    let totalObtained = 0;
+    students.forEach(s => {
+      const val = marksState[s.id];
+      if (val !== null && val !== undefined && val !== '' && !Number.isNaN(Number(val))) {
+        gradedCount++;
+        totalObtained += Number(val);
+      }
+    });
+    const maxPossible = gradedCount * maxMarks;
+    const percentage = maxPossible > 0 ? ((totalObtained / maxPossible) * 100).toFixed(1) : '0.0';
+    return {
+      gradedCount,
+      totalObtained: Math.round(totalObtained * 100) / 100,
+      maxPossible: Math.round(maxPossible * 100) / 100,
+      percentage,
+    };
+  },
+
+  updateSummaryDom(container, students, maxMarks) {
+    const summary = this.computeExamSummary(students, maxMarks);
+    const gradedEl = container.querySelector('#summary-graded-count');
+    const totalEl = container.querySelector('#summary-total-marks');
+    const maxEl = container.querySelector('#summary-max-possible');
+    const pctEl = container.querySelector('#summary-percentage');
+    if (gradedEl) gradedEl.textContent = String(summary.gradedCount);
+    if (totalEl) totalEl.textContent = formatNumber(summary.totalObtained);
+    if (maxEl) maxEl.textContent = formatNumber(summary.maxPossible);
+    if (pctEl) pctEl.textContent = `${summary.percentage}%`;
+
+    const badge = container.querySelector('#marks-save-status');
+    if (badge && hasUnsavedChanges && !isSaving) {
+      badge.className = 'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-300';
+      badge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span> Unsaved Changes';
+    }
+  },
+
+  bindEvents(container, selectedSubject, allClassStudents, user = Auth.getCurrentUser()) {
+    const confirmDiscard = (message) => {
+      if (!hasUnsavedChanges) return true;
+      return typeof window.confirm === 'function' ? window.confirm(message) : true;
+    };
+
     const classSelect = container.querySelector('#exam-class-select');
     if (classSelect) {
       classSelect.addEventListener('change', (e) => {
-        if (hasUnsavedChanges) {
-          if (!confirm('You have unsaved marks. Discard changes and switch class?')) {
-            classSelect.value = currentClassId;
-            return;
-          }
+        if (!confirmDiscard('You have unsaved marks. Discard changes and switch class?')) {
+          classSelect.value = currentClassId;
+          return;
         }
         if (!this.selectClass(e.target.value)) {
           classSelect.value = currentClassId;
@@ -432,203 +526,200 @@ export const ExaminationsView = {
       });
     }
 
-    // Subject filter dropdown
     const subSelect = container.querySelector('#exam-subject-select');
     if (subSelect) {
       subSelect.addEventListener('change', (e) => {
-        if (hasUnsavedChanges) {
-          if (!confirm('You have unsaved marks. Discard changes and filter subject?')) {
-            subSelect.value = currentSubjectFilter;
-            return;
-          }
+        if (!confirmDiscard('You have unsaved marks. Discard changes and switch subject?')) {
+          subSelect.value = currentSubjectId;
+          return;
         }
         if (!this.selectSubject(e.target.value)) {
-          subSelect.value = currentSubjectFilter;
+          subSelect.value = currentSubjectId;
           return;
         }
         this.render(container);
       });
     }
 
-    // Exam Type
     const typeSelect = container.querySelector('#exam-type-select');
     if (typeSelect) {
       typeSelect.addEventListener('change', (e) => {
+        const newType = e.target.value;
         if (hasUnsavedChanges) {
-          if (!confirm('You have unsaved marks. Discard changes and switch exam type?')) {
-            typeSelect.value = currentExamType;
+          const keepMarks = window.confirm(
+            `You have unsaved marks in the table.\n\nClick OK to apply these entered marks to "${newType === 'Midterm' ? 'Midterm Examination' : newType === 'Final' ? 'Final Examination' : 'Other Examination'}".\nClick Cancel to switch without carrying over unsubmitted marks.`
+          );
+          if (keepMarks) {
+            currentExamType = newType;
+            if (currentExamType !== 'Other') currentExamName = '';
+            hasUnsavedChanges = true;
+            this.render(container);
             return;
           }
         }
-        currentExamType = e.target.value;
+        currentExamType = newType;
+        if (currentExamType !== 'Other') {
+          currentExamName = '';
+        }
+        marksState = {};
+        invalidCells = {};
         hasUnsavedChanges = false;
         this.render(container);
       });
     }
 
-    // Academic Year
-    const yearInput = container.querySelector('#exam-year-input');
-    if (yearInput) {
-      yearInput.addEventListener('change', (e) => {
-        currentAcademicYear = e.target.value;
+    const yearSelect = container.querySelector('#exam-year-select') || container.querySelector('#exam-year-input');
+    if (yearSelect) {
+      yearSelect.addEventListener('change', (e) => {
+        if (!confirmDiscard('You have unsaved marks. Discard changes and switch academic year?')) {
+          yearSelect.value = currentAcademicYear;
+          return;
+        }
+        currentAcademicYear = e.target.value.trim() || Data.getActiveAcademicYear();
+        marksState = {};
+        invalidCells = {};
         hasUnsavedChanges = false;
         this.render(container);
       });
     }
 
-    // Term
-    const termSelect = container.querySelector('#exam-term-select');
-    if (termSelect) {
-      termSelect.addEventListener('change', (e) => {
-        currentTerm = e.target.value;
-        hasUnsavedChanges = false;
-        this.render(container);
+    const examNameInput = container.querySelector('#exam-name-input');
+    if (examNameInput) {
+      examNameInput.addEventListener('input', (e) => {
+        currentExamName = e.target.value;
+      });
+      examNameInput.addEventListener('change', (e) => {
+        currentExamName = e.target.value.trim();
+        if (!hasUnsavedChanges) {
+          marksState = {};
+          invalidCells = {};
+          this.render(container);
+        }
       });
     }
 
-    // Search
     const searchInput = container.querySelector('#sheet-search-input');
     if (searchInput) {
       searchInput.addEventListener('input', (e) => {
         spreadsheetSearch = e.target.value;
+        const pos = e.target.selectionStart;
+        this.render(container);
+        const nextSearch = container.querySelector('#sheet-search-input');
+        if (nextSearch) {
+          nextSearch.focus();
+          if (pos !== null) nextSearch.setSelectionRange(pos, pos);
+        }
+      });
+    }
+
+    const saveBtn = container.querySelector('#save-marks-btn');
+    if (saveBtn && selectedSubject) {
+      saveBtn.addEventListener('click', async () => {
+        const typeSelectEl = container.querySelector('#exam-type-select');
+        const activeExamType = (typeSelectEl?.value || currentExamType || 'Midterm').trim();
+        const examNameEl = container.querySelector('#exam-name-input');
+        const activeExamName = (examNameEl?.value ?? currentExamName ?? '').trim();
+        const yearSelectEl = container.querySelector('#exam-year-select') || container.querySelector('#exam-year-input');
+        const activeAcademicYear = (yearSelectEl?.value || currentAcademicYear || Data.getActiveAcademicYear()).trim();
+
+        currentExamType = activeExamType;
+        currentExamName = activeExamName;
+        currentAcademicYear = activeAcademicYear;
+
+        if (activeExamType === 'Other' && !activeExamName) {
+          Components.showToast('Examination Name is required for Other Examination.', 'error', 3500);
+          if (examNameEl) examNameEl.focus();
+          return;
+        }
+        if (Object.keys(invalidCells).length > 0) {
+          Components.showToast('Please fix invalid marks before saving.', 'error', 3500);
+          return;
+        }
+
+        isSaving = true;
+        saveBtn.disabled = true;
+        saveBtn.innerHTML = `${Components.icon('refresh-cw', 'w-4 h-4 animate-spin')} Saving…`;
+
+        const payloadMarks = {};
+        allClassStudents.forEach(s => {
+          payloadMarks[s.id] = {
+            [selectedSubject.id]: marksState[s.id] !== undefined ? marksState[s.id] : null
+          };
+        });
+
+        const res = await Data.saveExaminationRecord(
+          {
+            classId: currentClassId,
+            subjectId: selectedSubject.id,
+            examType: activeExamType,
+            examName: activeExamType === 'Other' ? activeExamName : '',
+            academicYear: activeAcademicYear,
+            marks: payloadMarks,
+          },
+          user
+        );
+
+        isSaving = false;
+        if (!res || res.success === false || res.authorized === false) {
+          Components.showToast((res && res.error) || 'Unable to save examination marks.', 'error', 4000);
+          this.render(container);
+          return;
+        }
+
+        hasUnsavedChanges = false;
+        Components.showToast(
+          `Saved ${selectedSubject.name} (${this.getExamTypeDisplayLabel(activeExamType, activeExamName)}) marks!`,
+          'success'
+        );
         this.render(container);
       });
     }
 
-    // Save Marks
-    const saveBtn = container.querySelector('#save-marks-btn');
-    if (saveBtn) {
-      saveBtn.addEventListener('click', () => {
-        saveBtn.disabled = true;
-        saveBtn.innerHTML = `${Components.icon('refresh-cw', 'w-4 h-4 animate-spin')} Saving...`;
-
-        setTimeout(() => {
-          // Scope saved marks payload strictly to visible authorized subjects (never send activity from teachers)
-          const scopedPayloadMarks = {};
-          Object.keys(marksState).forEach(stId => {
-            const row = marksState[stId] || {};
-            const entry = {};
-            subjects.forEach(sub => {
-              if (isAdmin || Permissions.canEditSubjectMarks(user, currentClassId, sub.id)) {
-                entry[sub.id] = row[sub.id] !== undefined ? row[sub.id] : null;
-              }
-            });
-            if (isAdmin) {
-              entry.activity = row.activity !== undefined ? row.activity : null;
-            }
-            scopedPayloadMarks[stId] = entry;
-          });
-
-          const res = Data.saveExaminationRecord({
-            classId: currentClassId,
-            examType: currentExamType,
-            academicYear: currentAcademicYear,
-            term: currentTerm,
-            marks: scopedPayloadMarks
-          }, user);
-
-          saveBtn.disabled = false;
-          saveBtn.innerHTML = `${Components.icon('check-circle', 'w-4 h-4')} ${I18n.t('examinations.saveMarks')}`;
-
-          if (!res || res.success === false || res.authorized === false) {
-            Components.showToast((res && res.error) || 'Access denied: Unable to save examination marks.', 'error', 4000);
-            return;
-          }
-
-          hasUnsavedChanges = false;
-          Components.showToast(`Saved ${currentExamType} examination marks for ${students.length} students!`, 'success');
-          this.render(container);
-        }, 300);
-      });
-    }
-
-    // Cell inputs and live computation
-    const inputs = container.querySelectorAll('.mark-input, .activity-input');
+    const maxMarks = selectedSubject ? (parseFloat(selectedSubject.maxMarks) || 100) : 100;
+    const inputs = container.querySelectorAll('.mark-input');
     inputs.forEach(input => {
       input.addEventListener('input', (e) => {
         const studentId = e.target.dataset.studentId;
-        const maxVal = parseFloat(e.target.dataset.max) || 100;
-        let rawVal = e.target.value.trim();
-
-        if (!marksState[studentId]) marksState[studentId] = { activity: null, total: 0 };
+        const rawVal = e.target.value.trim();
 
         if (rawVal === '') {
-          if (e.target.dataset.isActivity) {
-            if (!isAdmin) return;
-            marksState[studentId].activity = null;
-          } else {
-            const subId = e.target.dataset.subjectId;
-            if (!Permissions.canEditSubjectMarks(user, currentClassId, subId)) return;
-            marksState[studentId][subId] = null;
-          }
-          e.target.classList.remove('border-rose-500', 'bg-rose-50');
+          marksState[studentId] = null;
+          delete invalidCells[studentId];
+          e.target.classList.remove('border-rose-500', 'bg-rose-50', 'text-rose-900');
         } else {
-          let num = parseFloat(rawVal);
-          if (isNaN(num)) num = 0;
-          if (num < 0) num = 0;
-
-          // Validate max mark
-          if (num > maxVal) {
-            e.target.classList.add('border-rose-500', 'bg-rose-50');
-            Components.showToast(`Score cannot exceed maximum mark of ${maxVal}.`, 'warning', 2500);
-            num = maxVal;
-            e.target.value = maxVal;
+          const num = Number(rawVal);
+          if (Number.isNaN(num)) {
+            invalidCells[studentId] = 'Enter a valid number.';
+            e.target.classList.add('border-rose-500', 'bg-rose-50', 'text-rose-900');
+          } else if (num < 0) {
+            invalidCells[studentId] = 'Negative marks are not allowed.';
+            e.target.classList.add('border-rose-500', 'bg-rose-50', 'text-rose-900');
+          } else if (num > maxMarks) {
+            invalidCells[studentId] = `Cannot exceed ${formatNumber(maxMarks)}.`;
+            e.target.classList.add('border-rose-500', 'bg-rose-50', 'text-rose-900');
           } else {
-            e.target.classList.remove('border-rose-500', 'bg-rose-50');
-          }
-
-          if (e.target.dataset.isActivity) {
-            if (!isAdmin) return;
-            marksState[studentId].activity = num;
-          } else {
-            const subId = e.target.dataset.subjectId;
-            if (!Permissions.canEditSubjectMarks(user, currentClassId, subId)) return;
-            marksState[studentId][subId] = num;
+            marksState[studentId] = Math.round(num * 100) / 100;
+            delete invalidCells[studentId];
+            e.target.classList.remove('border-rose-500', 'bg-rose-50', 'text-rose-900');
           }
         }
 
-        // Compute total live
-        const newTotal = this.computeRowTotal(studentId, subjects, isAdmin);
-        const totalCell = container.querySelector(`#total-${studentId}`);
-        if (totalCell) totalCell.textContent = newTotal;
-
         hasUnsavedChanges = true;
+        this.updateSummaryDom(container, allClassStudents, maxMarks);
       });
 
-      // Keyboard navigation (Arrow keys, Enter, Tab)
       input.addEventListener('keydown', (e) => {
         const r = parseInt(input.dataset.row, 10);
-        const c = parseInt(input.dataset.col, 10);
-
         let targetInput = null;
         if (e.key === 'ArrowDown' || e.key === 'Enter') {
-          targetInput = container.querySelector(`input[data-row="${r + 1}"][data-col="${c}"]`);
-          if (targetInput) {
-            e.preventDefault();
-            targetInput.focus();
-            targetInput.select();
-          }
+          targetInput = container.querySelector(`input[data-row="${r + 1}"]`);
         } else if (e.key === 'ArrowUp') {
-          targetInput = container.querySelector(`input[data-row="${r - 1}"][data-col="${c}"]`);
-          if (targetInput) {
-            e.preventDefault();
-            targetInput.focus();
-            targetInput.select();
-          }
-        } else if (e.key === 'ArrowRight' && input.selectionEnd === input.value.length) {
-          targetInput = container.querySelector(`input[data-row="${r}"][data-col="${c + 1}"]`);
-          if (targetInput) {
-            e.preventDefault();
-            targetInput.focus();
-            targetInput.select();
-          }
-        } else if (e.key === 'ArrowLeft' && input.selectionStart === 0) {
-          targetInput = container.querySelector(`input[data-row="${r}"][data-col="${c - 1}"]`);
-          if (targetInput) {
-            e.preventDefault();
-            targetInput.focus();
-            targetInput.select();
-          }
+          targetInput = container.querySelector(`input[data-row="${r - 1}"]`);
+        }
+        if (targetInput) {
+          e.preventDefault();
+          targetInput.focus();
+          targetInput.select();
         }
       });
     });

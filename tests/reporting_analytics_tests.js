@@ -80,6 +80,7 @@ async function runTests() {
 
   // Seed baseline data
   Storage.init();
+  Storage.resetToSeed({ allowDemoSeed: true });
 
   // --- GROUP 1: Catalog Integrity (7 Categories, 25 Sub-Reports) ---
   console.log('--- Group 1: Catalog Specification & Structure ---');
@@ -198,8 +199,12 @@ async function runTests() {
   });
 
   it('getStudentFeeLedger() nets out reversals and refunds per student', () => {
+    const originalMonthlyFeeStructures = Storage.get(Storage.KEYS.MONTHLY_FEE_STRUCTURES, []);
     Storage.set(Storage.KEYS.STUDENTS, [{ id: 'stu-test-ledger', fullName: 'Ledger Test Student', classId: 'cls-1' }]);
-    Storage.set(Storage.KEYS.SETTINGS, { classFeeMonthly: 45, schoolFeeMonthly: 35 });
+    Storage.set(Storage.KEYS.MONTHLY_FEE_STRUCTURES, [{
+      id: 'fee-plan-ledger-test', classroomId: 'cls-1', academicYear: '2026-2027',
+      effectiveFrom: '2026-09-01', effectiveTo: null, monthlyFee: 80, isActive: true,
+    }]);
     Storage.set(Storage.KEYS.CLASSES, [{ id: 'cls-1', name: 'Class 1' }]);
 
     const ledgerPayments = [
@@ -213,18 +218,13 @@ async function runTests() {
     const studentEntry = ledger.find(l => l.studentId === 'stu-test-ledger');
     assert.ok(studentEntry, 'Student ledger entry must exist');
 
-    // Class Fee: 45 paid - 45 reversed = 0 paid
-    assert.strictEqual(studentEntry.classFeePaid, 0);
-    assert.strictEqual(studentEntry.classFeeStatus, 'Unpaid');
-
-    // School Fee: 35 paid = 35 paid
-    assert.strictEqual(studentEntry.schoolFeePaid, 35);
-    assert.strictEqual(studentEntry.schoolFeeStatus, 'Paid');
-
-    // Total obligation: 80, Total paid: 35, Outstanding: 45
+    // Single monthly obligation: the class monthly plan is authoritative.
+    assert.strictEqual(studentEntry.monthlyFee, 80);
+    // Confirmed net payments: 45 payment - 45 reversal + 35 payment = 35.
     assert.strictEqual(studentEntry.totalPaid, 35);
     assert.strictEqual(studentEntry.outstandingBalance, 45);
     assert.strictEqual(studentEntry.status, 'Partially Paid');
+    Storage.set(Storage.KEYS.MONTHLY_FEE_STRUCTURES, originalMonthlyFeeStructures);
   });
 
   // --- GROUP 4: Dashboard Metrics Integrity ---

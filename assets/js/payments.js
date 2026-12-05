@@ -8,13 +8,14 @@
 import { Data } from './data.js';
 import { Auth } from './auth.js';
 import { Permissions } from './permissions.js';
-import { Components } from './components.js';
+import { Components, escapeHtml, trustedHtml } from './components.js';
 import { I18n } from './i18n.js';
+import { Synchronization } from './synchronization.js';
 
 let activeMonth = new Date().toISOString().slice(0, 7); // 'YYYY-MM'
 let feeSearch = '';
 let feeClassFilter = '';
-let activeTab = 'ledger'; // 'ledger' | 'income-expenses' | 'history'
+let activeTab = 'ledger'; // 'ledger' | 'fee-structure' | 'income-expenses' | 'history'
 
 // Income & Expenses state
 let ieSearch = '';
@@ -33,6 +34,7 @@ const EXPENSE_CATEGORIES = ['Salaries & Stipends', 'Utilities', 'Supplies & Stat
 
 export const PaymentsView = {
   render(container) {
+    Data.setFeeLedgerMonth(activeMonth);
     const user = Auth.getCurrentUser();
     if (!Permissions.isAdmin(user) || !Permissions.hasPermission(user, 'payments', 'view')) {
       container.innerHTML = `
@@ -52,6 +54,13 @@ export const PaymentsView = {
     const canDelete = Permissions.hasPermission(user, 'payments', 'delete');
     const canPrint = Permissions.hasPermission(user, 'payments', 'print');
     const canExport = Permissions.hasPermission(user, 'payments', 'export');
+    const canManageFees = Permissions.hasPermission(user, 'fees', 'add') || Permissions.hasPermission(user, 'fees', 'edit');
+    const canAddIncome = Permissions.hasPermission(user, 'income', 'add');
+    const canEditIncome = Permissions.hasPermission(user, 'income', 'edit');
+    const canDeleteIncome = Permissions.hasPermission(user, 'income', 'delete');
+    const canAddExpense = Permissions.hasPermission(user, 'expenses', 'add');
+    const canEditExpense = Permissions.hasPermission(user, 'expenses', 'edit');
+    const canDeleteExpense = Permissions.hasPermission(user, 'expenses', 'delete');
 
     const classes = Data.getClasses();
     const settings = Data.getSettings();
@@ -69,6 +78,11 @@ export const PaymentsView = {
           </div>
           <div class="flex flex-wrap items-center gap-2">
             ${activeTab === 'ledger' ? `
+              ${canAdd ? `
+                <button id="generate-monthly-obligations-btn" class="flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 hover:bg-blue-100 rounded-lg transition-colors">
+                  ${Components.icon('file-plus', 'w-4 h-4')} Generate ${activeMonth} Obligations
+                </button>
+              ` : ''}
               ${canExport ? `
                 <button id="export-fees-btn" class="flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors">
                   ${Components.icon('download', 'w-4 h-4')} Export Excel (.xlsx)
@@ -79,6 +93,12 @@ export const PaymentsView = {
                   ${Components.icon('plus', 'w-4 h-4')} ${I18n.t('payments.recordPayment', 'Record Payment')}
                 </button>
               ` : ''}
+            ` : ''}
+
+            ${activeTab === 'fee-structure' && canManageFees ? `
+                <button id="add-monthly-fee-structure-btn" class="flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm transition-colors">
+                  ${Components.icon('plus', 'w-4 h-4')} Configure Monthly Fee
+              </button>
             ` : ''}
 
             ${activeTab === 'income-expenses' ? `
@@ -95,10 +115,12 @@ export const PaymentsView = {
                   ${Components.icon('download', 'w-4 h-4')} Export Excel
                 </button>
               ` : ''}
-              ${canAdd ? `
+              ${canAddIncome ? `
                 <button id="add-income-btn" class="flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-sm transition-colors">
                   ${Components.icon('plus', 'w-4 h-4')} ${I18n.t('payments.addIncome', 'Add Income')}
                 </button>
+              ` : ''}
+              ${canAddExpense ? `
                 <button id="add-expense-btn" class="flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg shadow-sm transition-colors">
                   ${Components.icon('plus', 'w-4 h-4')} ${I18n.t('payments.addExpense', 'Add Expense')}
                 </button>
@@ -118,6 +140,11 @@ export const PaymentsView = {
           <button class="pay-tab-btn px-4 py-2 text-xs font-semibold rounded-lg transition-colors flex items-center gap-2 ${activeTab === 'ledger' ? 'bg-blue-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'}" data-tab="ledger">
             ${Components.icon('wallet', 'w-3.5 h-3.5')} ${I18n.t('payments.tabLedger', 'Student Fee Ledger')}
           </button>
+          ${canManageFees ? `
+            <button class="pay-tab-btn px-4 py-2 text-xs font-semibold rounded-lg transition-colors flex items-center gap-2 ${activeTab === 'fee-structure' ? 'bg-blue-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'}" data-tab="fee-structure">
+              ${Components.icon('layers', 'w-3.5 h-3.5')} Fee Structure
+            </button>
+          ` : ''}
           <button class="pay-tab-btn px-4 py-2 text-xs font-semibold rounded-lg transition-colors flex items-center gap-2 ${activeTab === 'income-expenses' ? 'bg-blue-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'}" data-tab="income-expenses">
             ${Components.icon('dollar-sign', 'w-3.5 h-3.5')} ${I18n.t('payments.tabIncomeExpenses', 'Income & Expenses')}
           </button>
@@ -127,7 +154,13 @@ export const PaymentsView = {
         </div>
 
         ${activeTab === 'ledger' ? this.renderFeeLedgerTab(ledger, classes, settings, currency, canAdd) : ''}
-        ${activeTab === 'income-expenses' ? this.renderIncomeExpensesTab(settings, currency, canEdit, canDelete) : ''}
+        ${activeTab === 'fee-structure' ? this.renderMonthlyFeeStructuresTab(classes, settings) : ''}
+        ${activeTab === 'income-expenses' ? this.renderIncomeExpensesTab(settings, currency, {
+          canEditIncome,
+          canDeleteIncome,
+          canEditExpense,
+          canDeleteExpense,
+        }) : ''}
         ${activeTab === 'history' ? this.renderHistoryTab(settings, currency) : ''}
       </div>
     `;
@@ -135,44 +168,230 @@ export const PaymentsView = {
     this.bindEvents(container, ledger, settings, currency);
   },
 
-  renderFeeLedgerTab(ledger, classes, settings, currency, canAdd) {
-    const totalDue = ledger.reduce((sum, item) => sum + item.totalDue, 0);
-    const totalCollected = ledger.reduce((sum, item) => sum + item.totalPaid, 0);
-    const totalOutstanding = ledger.reduce((sum, item) => sum + item.outstandingBalance, 0);
+  renderMonthlyFeeStructuresTab(classes, settings) {
+    const plans = Data.getMonthlyFeeStructures();
+    const month = new Date().toISOString().slice(0, 7);
+    const monthStart = `${month}-01`;
+    const currentPlans = plans.filter(plan => plan.isActive && plan.monthlyFee > 0 && plan.effectiveFrom <= monthStart &&
+      (!plan.effectiveTo || plan.effectiveTo >= monthStart) &&
+      classes.some(cls => cls.id === plan.classroomId && (!plan.academicYear || plan.academicYear === cls.academicYear)));
+    const configuredClassIds = new Set(currentPlans.map(plan => plan.classroomId));
+    const missingClasses = classes.filter(cls => !configuredClassIds.has(cls.id));
+    const students = Data.getStudents().filter(student => !student.status || student.status === 'Active');
+    const potential = students.reduce((sum, student) => {
+      const plan = currentPlans.find(item => item.classroomId === student.classId);
+      return sum + (plan ? plan.monthlyTotal : 0);
+    }, 0);
+    const money = settings.currencySymbol || '$';
 
-    const paidCount = ledger.filter(item => item.status === 'Paid').length;
-    const partialCount = ledger.filter(item => item.status === 'Partially Paid').length;
-    const unpaidCount = ledger.filter(item => item.status === 'Unpaid').length;
+    return `
+      <section class="space-y-5" aria-labelledby="fee-structure-title">
+        <div>
+          <h2 id="fee-structure-title" class="text-xl font-bold text-slate-900">Monthly Fee Structure</h2>
+          <p class="mt-1 text-xs text-slate-500">Configure class-specific monthly charges. Every change is stored as a dated version; generated student invoices keep their original amounts.</p>
+        </div>
+
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <div class="rounded-xl border border-slate-200 bg-white p-4"><span class="block text-[10px] font-bold uppercase text-slate-400">Configured Classes</span><strong class="mt-1 block text-2xl text-slate-900">${configuredClassIds.size}</strong></div>
+          <div class="rounded-xl border border-slate-200 bg-white p-4"><span class="block text-[10px] font-bold uppercase text-slate-400">Active Fee Structures</span><strong class="mt-1 block text-2xl text-blue-700">${currentPlans.length}</strong></div>
+          <div class="rounded-xl border border-slate-200 bg-white p-4"><span class="block text-[10px] font-bold uppercase text-slate-400">Classes Without Fee Structure</span><strong class="mt-1 block text-2xl ${missingClasses.length ? 'text-amber-700' : 'text-emerald-700'}">${missingClasses.length}</strong></div>
+          <div class="rounded-xl border border-slate-200 bg-white p-4"><span class="block text-[10px] font-bold uppercase text-slate-400">Monthly Revenue Potential · ${escapeHtml(month)}</span><strong class="mt-1 block text-2xl text-emerald-700">${escapeHtml(money)}${potential.toFixed(2)}</strong><span class="text-[10px] text-slate-500">Configured fee × active students in each class</span></div>
+        </div>
+
+        ${missingClasses.length ? `<div class="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900"><strong>Fee setup needed:</strong> ${missingClasses.map(cls => escapeHtml(cls.name)).join(', ')}. These classes will not receive monthly invoices until configured.</div>` : ''}
+
+        <div class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-3 text-xs">
+            <strong class="text-slate-900">Fee Structure History</strong>
+            <span class="text-slate-500">${plans.length} saved version${plans.length === 1 ? '' : 's'} · currency USD · monthly only</span>
+          </div>
+          ${plans.length ? `
+            <div class="overflow-x-auto custom-scrollbar">
+              <table class="w-full min-w-[1050px] text-left text-xs text-slate-700">
+                <thead class="bg-slate-50 font-semibold text-slate-600"><tr>
+                  <th class="px-3 py-3">#</th><th class="px-3 py-3">Class</th><th class="px-3 py-3">Academic Year</th>
+                  <th class="px-3 py-3 text-right">Monthly Fee (USD)</th>
+                  <th class="px-3 py-3">Effective From</th><th class="px-3 py-3">Status</th><th class="px-3 py-3">Actions</th>
+                </tr></thead>
+                <tbody class="divide-y divide-slate-100">${plans.map((plan, index) => `
+                  <tr class="hover:bg-slate-50">
+                    <td class="px-3 py-3 tabular-nums">${index + 1}</td><td class="px-3 py-3 font-semibold">${escapeHtml(plan.className || classes.find(cls => cls.id === plan.classroomId)?.name || 'Class')}</td>
+                    <td class="px-3 py-3">${escapeHtml(plan.academicYear)}</td><td class="px-3 py-3 text-right font-bold tabular-nums">${escapeHtml(money)}${plan.monthlyFee.toFixed(2)}</td>
+                    <td class="px-3 py-3">${escapeHtml(plan.effectiveFrom.slice(0, 7))}</td>
+                    <td class="px-3 py-3"><span class="rounded-full px-2 py-1 text-[10px] font-semibold ${plan.isActive ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}">${plan.isActive ? 'Active' : 'Inactive'}</span></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><div class="flex items-center gap-2">
+                      <button class="fee-plan-view-btn text-blue-700 hover:underline" data-id="${escapeHtml(plan.id)}">View</button>
+                      ${plan.isActive ? `<button class="fee-plan-edit-btn text-amber-700 hover:underline" data-id="${escapeHtml(plan.id)}">Edit</button><button class="fee-plan-toggle-btn text-rose-700 hover:underline" data-id="${escapeHtml(plan.id)}" data-active="false">Deactivate</button>` : `<button class="fee-plan-toggle-btn text-emerald-700 hover:underline" data-id="${escapeHtml(plan.id)}" data-active="true">Activate</button>`}
+                      <button class="fee-plan-history-btn text-slate-600 hover:underline" data-class="${escapeHtml(plan.classroomId)}">History</button>
+                    </div></td>
+                  </tr>`).join('')}</tbody>
+              </table>
+            </div>
+          ` : `<div class="p-10 text-center"><div class="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-blue-50 text-blue-700">${Components.icon('layers', 'w-6 h-6')}</div><h3 class="font-semibold text-slate-900">No monthly fee structures configured</h3><p class="mt-1 text-xs text-slate-500">Create a class fee structure to show monthly obligations and revenue potential.</p></div>`}
+        </div>
+      </section>
+    `;
+  },
+
+  openMonthlyFeeStructureModal(existingPlan = null, container) {
+    const classes = Data.getClasses();
+    const plans = Data.getMonthlyFeeStructures();
+    const selectedClass = existingPlan
+      ? classes.find(item => item.id === existingPlan.classroomId)
+      : classes[0];
+    const latest = selectedClass && plans.filter(plan => plan.classroomId === selectedClass.id)
+      .sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom))[0];
+    const nextMonth = (month) => {
+      const [year, monthNumber] = month.split('-').map(Number);
+      const next = new Date(year, monthNumber, 1);
+      return `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}`;
+    };
+    const startMonth = latest ? nextMonth(latest.effectiveFrom.slice(0, 7)) : new Date().toISOString().slice(0, 7);
+    const formPlan = existingPlan
+      ? { ...existingPlan, academicYear: selectedClass?.academicYear || existingPlan.academicYear, effectiveFrom: `${startMonth}-01` }
+      : {
+          classroomId: selectedClass ? selectedClass.id : '',
+          academicYear: selectedClass ? selectedClass.academicYear : '',
+          effectiveFrom: `${startMonth}-01`,
+          monthlyFee: '', currency: 'USD',
+        };
+    const content = `
+      <form id="monthly-fee-structure-form" class="space-y-4 text-xs">
+        <div id="fee-structure-form-error" class="hidden rounded-lg border border-rose-200 bg-rose-50 p-3 text-rose-800" role="alert"></div>
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <label class="block font-semibold text-slate-700">Class
+            <select name="classroomId" required ${existingPlan ? 'disabled' : ''} class="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-normal">
+              ${classes.map(cls => `<option value="${escapeHtml(cls.id)}" ${formPlan.classroomId === cls.id ? 'selected' : ''}>${escapeHtml(cls.name)}</option>`).join('')}
+            </select>
+          </label>
+          <label class="block font-semibold text-slate-700">Academic Year
+            <select name="academicYear" required class="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-normal">
+              ${Data.getAcademicYears().map(yr => `<option value="${escapeHtml(yr)}" ${(formPlan.academicYear || Data.getActiveAcademicYear()) === yr ? 'selected' : ''}>${escapeHtml(yr)}</option>`).join('')}
+            </select>
+          </label>
+          <label class="block font-semibold text-slate-700">Effective From
+            <input type="month" name="effectiveMonth" required min="${escapeHtml(startMonth)}" value="${escapeHtml(formPlan.effectiveFrom.slice(0, 7))}" class="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-normal" />
+          </label>
+          <div class="block font-semibold text-slate-700">Status
+            <input value="${existingPlan ? 'New active version on save' : 'Active on save'}" readonly class="mt-1 w-full rounded-lg border border-slate-200 bg-slate-100 px-3 py-2 font-normal" />
+          </div>
+        </div>
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <label class="block font-semibold text-slate-700">Monthly Fee (USD)
+            <input name="monthlyFee" type="number" min="0.01" step="0.01" required value="${escapeHtml(formPlan.monthlyFee ?? '')}" class="fee-amount-input mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 font-mono" />
+          </label>
+          <div class="flex items-end text-xs text-slate-500">One complete monthly charge per student in this class.</div>
+        </div>
+        <div class="flex items-center justify-between rounded-xl border border-blue-200 bg-blue-50 p-4">
+          <span class="font-semibold text-blue-900">Monthly Total Preview</span>
+          <strong id="monthly-fee-total-preview" class="text-lg tabular-nums text-blue-900">$0.00</strong>
+        </div>
+        <p class="text-[11px] leading-relaxed text-slate-500">Saving creates a new effective-dated version and closes the previous active period. Existing student invoices and payments are not repriced.</p>
+        <div class="flex justify-end gap-2 border-t border-slate-100 pt-3">
+          <button type="button" id="monthly-fee-cancel" class="rounded-lg border border-slate-200 bg-white px-4 py-2 text-slate-600">Cancel</button>
+          <button type="submit" class="rounded-lg bg-blue-700 px-4 py-2 font-semibold text-white">Save Monthly Structure</button>
+        </div>
+      </form>`;
+    Components.openModal(content, existingPlan ? 'Edit Fee Structure Version' : 'Configure Monthly Fee Structure', { maxWidth: 'max-w-xl' });
+    document.getElementById('monthly-fee-cancel')?.addEventListener('click', () => Components.closeModal());
+    const form = document.getElementById('monthly-fee-structure-form');
+    const classInput = form.querySelector('[name="classroomId"]');
+    classInput?.addEventListener('change', () => {
+      const selected = classes.find(cls => cls.id === classInput.value);
+      if (selected) form.querySelector('[name="academicYear"]').value = selected.academicYear || '';
+      const latestForClass = plans.filter(plan => plan.classroomId === classInput.value)
+        .sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom))[0];
+      const minimumMonth = latestForClass ? nextMonth(latestForClass.effectiveFrom.slice(0, 7)) : new Date().toISOString().slice(0, 7);
+      const monthInput = form.querySelector('[name="effectiveMonth"]');
+      monthInput.min = minimumMonth;
+      if (monthInput.value < minimumMonth) monthInput.value = minimumMonth;
+    });
+    const updateTotal = () => {
+      const value = parseFloat(form.querySelector('[name="monthlyFee"]').value) || 0;
+      document.getElementById('monthly-fee-total-preview').textContent = `$${value.toFixed(2)}`;
+    };
+    form.querySelectorAll('.fee-amount-input').forEach(input => input.addEventListener('input', updateTotal));
+    updateTotal();
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      const submit = form.querySelector('button[type="submit"]');
+      const errorNode = document.getElementById('fee-structure-form-error');
+      const data = new FormData(form);
+      const payload = {
+        classroomId: existingPlan ? existingPlan.classroomId : data.get('classroomId'),
+        academicYear: String(data.get('academicYear') || '').trim(),
+        effectiveFrom: `${data.get('effectiveMonth')}-01`,
+        monthlyFee: data.get('monthlyFee'),
+        currency: 'USD',
+      };
+      submit.disabled = true;
+      submit.textContent = 'Saving…';
+      try {
+        await Data.saveMonthlyFeeStructure(payload, existingPlan ? existingPlan.id : null);
+        Components.closeModal();
+        Components.showToast('Monthly fee structure saved. Previous fee records are preserved.', 'success');
+        await Synchronization.refreshResources(['fee-structures', 'fee-ledger', 'financial-summary']);
+        this.render(container);
+      } catch (error) {
+        errorNode.textContent = error.message || 'The fee structure could not be saved.';
+        errorNode.classList.remove('hidden');
+        submit.disabled = false;
+        submit.textContent = 'Save Monthly Structure';
+      }
+    });
+  },
+
+  openMonthlyFeeStructureDetails(plan, history = false) {
+    const plans = history
+      ? Data.getMonthlyFeeStructures().filter(item => item.classroomId === plan.classroomId)
+      : [plan];
+    const rows = plans.map(item => `
+      <tr class="border-t border-slate-100"><td class="px-3 py-2">${escapeHtml(item.effectiveFrom.slice(0, 7))}${item.effectiveTo ? ` – ${escapeHtml(item.effectiveTo.slice(0, 7))}` : ' onward'}</td>
+      <td class="px-3 py-2 text-right font-semibold">$${item.monthlyFee.toFixed(2)}</td></tr>`).join('');
+    Components.openModal(`<div class="space-y-3"><p class="text-xs text-slate-500">${escapeHtml(plan.className || Data.getClasses().find(cls => cls.id === plan.classroomId)?.name || '')} · ${escapeHtml(plan.academicYear)} · USD per month</p><div class="overflow-x-auto"><table class="w-full min-w-[360px] text-xs"><thead><tr class="text-left text-slate-500"><th class="px-3 py-2">Effective Period</th><th class="px-3 py-2 text-right">Monthly Fee</th></tr></thead><tbody>${rows}</tbody></table></div></div>`, history ? 'Fee Structure History' : 'Fee Structure Details', { maxWidth: 'max-w-2xl' });
+  },
+
+  renderFeeLedgerTab(ledger, classes, settings, currency, canAdd) {
+    const invoicedLedger = ledger.filter(item => item.invoiceId);
+    const totalDue = invoicedLedger.reduce((sum, item) => sum + item.totalDue, 0);
+    const totalCollected = invoicedLedger.reduce((sum, item) => sum + item.totalPaid, 0);
+    const totalOutstanding = invoicedLedger.reduce((sum, item) => sum + item.outstandingBalance, 0);
+
+    const paidCount = invoicedLedger.filter(item => item.status === 'Paid').length;
+    const partialCount = invoicedLedger.filter(item => item.status === 'Partially Paid').length;
+    const unpaidCount = invoicedLedger.filter(item => item.status === 'Unpaid').length;
+    const unconfiguredCount = ledger.filter(item => item.status === 'Fee Structure Not Configured').length;
 
     let filteredLedger = ledger;
     if (feeSearch) {
       const q = feeSearch.toLowerCase();
       filteredLedger = filteredLedger.filter(item =>
-        item.studentName.toLowerCase().includes(q) || item.studentId.toLowerCase().includes(q)
+        item.studentName.toLowerCase().includes(q) || (item.admissionNumber || '').toLowerCase().includes(q)
       );
     }
     if (feeClassFilter) {
       filteredLedger = filteredLedger.filter(item => item.classId === feeClassFilter);
     }
 
+    const safeCurrency = escapeHtml(currency);
     return `
       <!-- Metric KPI Cards -->
       <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
         <div class="bg-white p-3.5 rounded-xl border border-slate-200 shadow-xs">
           <span class="text-slate-400 block text-[10px] font-bold uppercase tracking-wider">${I18n.t('payments.totalDue', 'Total Obligation')}</span>
-          <h3 class="text-lg font-bold text-slate-900 mt-1 tabular-nums">${currency}${totalDue.toFixed(2)}</h3>
-          <span class="text-[10px] text-slate-500">Period: ${activeMonth}</span>
+          <h3 class="text-lg font-bold text-slate-900 mt-1 tabular-nums">${safeCurrency}${totalDue.toFixed(2)}</h3>
+          <span class="text-[10px] text-slate-500">Period: ${escapeHtml(activeMonth)}</span>
         </div>
 
         <div class="bg-white p-3.5 rounded-xl border border-slate-200 shadow-xs">
           <span class="text-slate-400 block text-[10px] font-bold uppercase tracking-wider">${I18n.t('payments.collected', 'Collected')}</span>
-          <h3 class="text-lg font-bold text-emerald-600 mt-1 tabular-nums">${currency}${totalCollected.toFixed(2)}</h3>
+          <h3 class="text-lg font-bold text-emerald-600 mt-1 tabular-nums">${safeCurrency}${totalCollected.toFixed(2)}</h3>
           <span class="text-[10px] text-emerald-600 font-semibold">${totalDue > 0 ? Math.round((totalCollected / totalDue) * 100) : 0}% reconciled</span>
         </div>
 
         <div class="bg-white p-3.5 rounded-xl border border-slate-200 shadow-xs">
           <span class="text-slate-400 block text-[10px] font-bold uppercase tracking-wider">${I18n.t('payments.outstanding', 'Outstanding')}</span>
-          <h3 class="text-lg font-bold text-rose-600 mt-1 tabular-nums">${currency}${totalOutstanding.toFixed(2)}</h3>
+          <h3 class="text-lg font-bold text-rose-600 mt-1 tabular-nums">${safeCurrency}${totalOutstanding.toFixed(2)}</h3>
           <span class="text-[10px] text-rose-500 font-semibold">${totalDue > 0 ? Math.round((totalOutstanding / totalDue) * 100) : 0}% pending</span>
         </div>
 
@@ -200,10 +419,10 @@ export const PaymentsView = {
         <div class="flex items-center gap-3 w-full md:w-auto">
           <div>
             <label class="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">${I18n.t('payments.billingMonth', 'Billing Month:')}</label>
-            <input 
-              type="month" 
-              id="fee-month-input" 
-              value="${activeMonth}" 
+            <input
+              type="month"
+              id="fee-month-input"
+              value="${escapeHtml(activeMonth)}"
               class="py-1.5 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-semibold text-slate-800"
             />
           </div>
@@ -213,8 +432,8 @@ export const PaymentsView = {
             <select id="fee-class-filter" class="py-1.5 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-medium text-slate-800">
               <option value="">All Classes (${ledger.length})</option>
               ${classes.map(c => `
-                <option value="${c.id}" ${feeClassFilter === c.id ? 'selected' : ''}>
-                  ${c.name}
+                <option value="${escapeHtml(c.id)}" ${feeClassFilter === c.id ? 'selected' : ''}>
+                  ${escapeHtml(c.name)}
                 </option>
               `).join('')}
             </select>
@@ -225,11 +444,11 @@ export const PaymentsView = {
           <span class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
             ${Components.icon('search', 'w-3.5 h-3.5')}
           </span>
-          <input 
-            type="text" 
-            id="fee-search-input" 
-            placeholder="Search student in ledger..." 
-            value="${feeSearch}"
+          <input
+            type="text"
+            id="fee-search-input"
+            placeholder="Search student in ledger..."
+            value="${escapeHtml(feeSearch)}"
             class="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 text-slate-800"
           />
         </div>
@@ -238,8 +457,8 @@ export const PaymentsView = {
       <!-- Master Student Fee Ledger Table -->
       <div class="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
         <div class="p-3 bg-slate-50/80 border-b border-slate-200 flex items-center justify-between text-xs text-slate-500">
-          <span>Roster includes ALL registered students · Configured rates: Class Fee (${currency}${settings.classFeeMonthly}/mo), School Fee (${currency}${settings.schoolFeeMonthly}/mo)</span>
-          <span>Ledger Period: <strong>${activeMonth}</strong></span>
+          <span>Monthly obligations for ${escapeHtml(activeMonth)} · <strong>${unconfiguredCount}</strong> students have no applicable fee structure.</span>
+          <span>Ledger Period: <strong>${escapeHtml(activeMonth)}</strong></span>
         </div>
 
         <div class="overflow-x-auto custom-scrollbar">
@@ -247,12 +466,12 @@ export const PaymentsView = {
             <thead class="bg-slate-50 text-slate-700 font-semibold border-b border-slate-200">
               <tr>
                 <th class="py-3 px-4">${I18n.t('students.studentId', 'Student ID')}</th>
-                <th class="py-3 px-4">${I18n.t('students.fullName', 'Student Name')}</th>
+                <th class="py-3 px-4">${I18n.t('students.fullName', 'Full Name')}</th>
                 <th class="py-3 px-4">${I18n.t('students.classLabel', 'Class')}</th>
-                <th class="py-3 px-4">${I18n.t('payments.classFeeStatus', 'Class Fee Status')}</th>
-                <th class="py-3 px-4">${I18n.t('payments.schoolFeeStatus', 'School Fee Status')}</th>
+                <th class="py-3 px-4 text-right">Monthly Fee</th>
                 <th class="py-3 px-4 text-right">${I18n.t('payments.amountPaid', 'Amount Paid')}</th>
                 <th class="py-3 px-4 text-right">${I18n.t('payments.outstandingBalance', 'Outstanding Balance')}</th>
+                <th class="py-3 px-4">Payment Status</th>
                 <th class="py-3 px-4 text-right">${I18n.t('common.actions', 'Actions')}</th>
               </tr>
             </thead>
@@ -260,29 +479,30 @@ export const PaymentsView = {
               ${filteredLedger.length > 0 ? filteredLedger.map(item => {
                 const getStatusBadge = (status) => {
                   if (status === 'Paid') return '<span class="inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">Paid</span>';
-                  if (status === 'Partially Paid') return '<span class="inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">Partial</span>';
+                  if (status === 'Partially Paid') return '<span class="inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">Partially Paid</span>';
+                  if (status === 'Fee Structure Not Configured') return '<span class="inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">Not configured</span>';
                   return '<span class="inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200">Unpaid</span>';
                 };
 
                 return `
                   <tr class="hover:bg-slate-50 transition-colors">
-                    <td class="py-3 px-4 font-mono font-medium text-blue-600">${item.studentId}</td>
-                    <td class="py-3 px-4 font-semibold text-slate-900">${item.studentName}</td>
-                    <td class="py-3 px-4">${item.className}</td>
-                    <td class="py-3 px-4">${getStatusBadge(item.classFeeStatus)}</td>
-                    <td class="py-3 px-4">${getStatusBadge(item.schoolFeeStatus)}</td>
-                    <td class="py-3 px-4 text-right tabular-nums font-bold text-slate-900">${currency}${item.totalPaid.toFixed(2)}</td>
+                    <td class="py-3 px-4 font-mono font-medium text-blue-600">${escapeHtml(item.admissionNumber || '—')}</td>
+                    <td class="py-3 px-4 font-semibold text-slate-900">${escapeHtml(item.studentName)}</td>
+                    <td class="py-3 px-4">${escapeHtml(item.className)}</td>
+                    <td class="py-3 px-4 text-right tabular-nums font-semibold">${item.monthlyConfigured ? `${safeCurrency}${item.monthlyFee.toFixed(2)}` : '—'}</td>
+                    <td class="py-3 px-4 text-right tabular-nums font-bold text-slate-900">${safeCurrency}${item.totalPaid.toFixed(2)}</td>
                     <td class="py-3 px-4 text-right tabular-nums font-bold ${item.outstandingBalance > 0 ? 'text-rose-600' : 'text-slate-400'}">
-                      ${currency}${item.outstandingBalance.toFixed(2)}
+                      ${safeCurrency}${item.outstandingBalance.toFixed(2)}
                     </td>
+                    <td class="py-3 px-4">${getStatusBadge(item.status)}</td>
                     <td class="py-3 px-4 text-right whitespace-nowrap">
                       <div class="inline-flex items-center gap-1.5">
                         ${canAdd ? `
-                          <button class="quick-pay-btn px-2.5 py-1 text-[11px] font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md transition-colors" data-id="${item.studentId}">
+                          <button ${!item.invoiceId ? 'disabled title="Generate this month\'s obligation before taking payment"' : ''} class="quick-pay-btn px-2.5 py-1 text-[11px] font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md transition-colors disabled:opacity-40 disabled:cursor-not-allowed" data-id="${escapeHtml(item.studentId)}">
                             ${I18n.t('payments.pay', 'Pay')}
                           </button>
                         ` : ''}
-                        <button class="view-history-btn p-1 text-slate-400 hover:text-slate-700" data-id="${item.studentId}" title="View Transactions">
+                        <button class="view-history-btn p-1 text-slate-400 hover:text-slate-700" data-id="${escapeHtml(item.studentId)}" title="View Transactions">
                           ${Components.icon('eye', 'w-4 h-4')}
                         </button>
                       </div>
@@ -314,7 +534,12 @@ export const PaymentsView = {
     return [...incomes, ...expenses].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   },
 
-  renderIncomeExpensesTab(settings, currency, canEdit, canDelete) {
+  renderIncomeExpensesTab(settings, currency, permFlags = {}, legacyCanDelete = false) {
+    const canEditIncome = typeof permFlags === 'object' && permFlags !== null ? Boolean(permFlags.canEditIncome) : Boolean(permFlags);
+    const canDeleteIncome = typeof permFlags === 'object' && permFlags !== null ? Boolean(permFlags.canDeleteIncome) : Boolean(legacyCanDelete);
+    const canEditExpense = typeof permFlags === 'object' && permFlags !== null ? Boolean(permFlags.canEditExpense) : Boolean(permFlags);
+    const canDeleteExpense = typeof permFlags === 'object' && permFlags !== null ? Boolean(permFlags.canDeleteExpense) : Boolean(legacyCanDelete);
+    const hasAnyRowAction = canEditIncome || canDeleteIncome || canEditExpense || canDeleteExpense;
     const overview = Data.getFinancialOverview({
       paymentMethod: ieMethodFilter || undefined,
       startDate: ieStartDate || undefined,
@@ -338,13 +563,13 @@ export const PaymentsView = {
             ${Components.getLogoHtml('w-14 h-14')}
             <div>
               <span class="text-[10px] font-bold uppercase tracking-wider text-amber-600 block">AL-IMAAMA · Official School System</span>
-              <h2 class="text-lg font-extrabold text-blue-900">${settings.institutionName || 'MADARASATUL AL-IMAAM'}</h2>
-              <p class="text-xs text-slate-600">${settings.address || 'Hargeisa, Somaliland'} · Tel: ${settings.contactPhone || '063-4129440'}</p>
+              <h2 class="text-lg font-extrabold text-blue-900">${escapeHtml(settings.institutionName || 'MADARASATUL AL-IMAAM')}</h2>
+              <p class="text-xs text-slate-600">${escapeHtml(settings.address || 'Hargeisa, Somaliland')} · Tel: ${escapeHtml(settings.contactPhone || '063-4129440')}</p>
             </div>
           </div>
           <div class="text-right text-xs">
             <span class="inline-block px-2.5 py-1 font-bold bg-blue-900 text-amber-300 border border-amber-400/50 rounded-md">FINANCIAL INCOME & EXPENSES STATEMENT</span>
-            <p class="text-slate-500 mt-1.5">Generated: ${new Date().toLocaleDateString()}</p>
+            <p class="text-slate-500 mt-1.5">Generated: ${escapeHtml(new Date().toLocaleDateString())}</p>
           </div>
         </div>
 
@@ -355,7 +580,7 @@ export const PaymentsView = {
               <span class="text-[10px] font-bold uppercase tracking-wider">${I18n.t('payments.totalIncome', 'Total Income')}</span>
               ${Components.icon('arrow-up-right', 'w-4 h-4 text-emerald-600')}
             </div>
-            <h3 class="text-xl font-bold text-emerald-700 mt-1.5 tabular-nums">${currency}${overview.totalIncome.toFixed(2)}</h3>
+            <h3 class="text-xl font-bold text-emerald-700 mt-1.5 tabular-nums">${escapeHtml(currency)}${overview.totalIncome.toFixed(2)}</h3>
             <span class="text-[11px] text-slate-500 mt-0.5 block">Fees + Other Income</span>
           </div>
 
@@ -364,7 +589,7 @@ export const PaymentsView = {
               <span class="text-[10px] font-bold uppercase tracking-wider">${I18n.t('payments.totalExpenses', 'Total Expenses')}</span>
               ${Components.icon('arrow-down-left', 'w-4 h-4 text-rose-600')}
             </div>
-            <h3 class="text-xl font-bold text-rose-600 mt-1.5 tabular-nums">${currency}${overview.totalExpenses.toFixed(2)}</h3>
+            <h3 class="text-xl font-bold text-rose-600 mt-1.5 tabular-nums">${escapeHtml(currency)}${overview.totalExpenses.toFixed(2)}</h3>
             <span class="text-[11px] text-slate-500 mt-0.5 block">${overview.expensesCount} recorded entries</span>
           </div>
 
@@ -373,7 +598,7 @@ export const PaymentsView = {
               <span class="text-[10px] font-bold uppercase tracking-wider">${I18n.t('payments.netBalance', 'Net Balance')}</span>
               ${Components.icon('dollar-sign', 'w-4 h-4 text-blue-600')}
             </div>
-            <h3 class="text-xl font-bold ${overview.netBalance >= 0 ? 'text-emerald-700' : 'text-rose-700'} mt-1.5 tabular-nums">${currency}${overview.netBalance.toFixed(2)}</h3>
+            <h3 class="text-xl font-bold ${overview.netBalance >= 0 ? 'text-emerald-700' : 'text-rose-700'} mt-1.5 tabular-nums">${escapeHtml(currency)}${overview.netBalance.toFixed(2)}</h3>
             <span class="text-[11px] text-slate-500 mt-0.5 block">${overview.netBalance >= 0 ? 'Surplus position' : 'Deficit position'}</span>
           </div>
 
@@ -382,7 +607,7 @@ export const PaymentsView = {
               <span class="text-[10px] font-bold uppercase tracking-wider">${I18n.t('payments.studentFeeCollections', 'Student Fee Collections')}</span>
               ${Components.icon('wallet', 'w-4 h-4 text-blue-600')}
             </div>
-            <h3 class="text-xl font-bold text-blue-700 mt-1.5 tabular-nums">${currency}${overview.studentFeeCollections.toFixed(2)}</h3>
+            <h3 class="text-xl font-bold text-blue-700 mt-1.5 tabular-nums">${escapeHtml(currency)}${overview.studentFeeCollections.toFixed(2)}</h3>
             <span class="text-[11px] text-slate-500 mt-0.5 block">${overview.paymentsCount} tuition receipts</span>
           </div>
 
@@ -391,7 +616,7 @@ export const PaymentsView = {
               <span class="text-[10px] font-bold uppercase tracking-wider">${I18n.t('payments.otherIncome', 'Other Income')}</span>
               ${Components.icon('trending-up', 'w-4 h-4 text-emerald-600')}
             </div>
-            <h3 class="text-xl font-bold text-slate-900 mt-1.5 tabular-nums">${currency}${overview.otherIncome.toFixed(2)}</h3>
+            <h3 class="text-xl font-bold text-slate-900 mt-1.5 tabular-nums">${escapeHtml(currency)}${overview.otherIncome.toFixed(2)}</h3>
             <span class="text-[11px] text-slate-500 mt-0.5 block">${overview.incomesCount} non-tuition entries</span>
           </div>
         </div>
@@ -405,7 +630,7 @@ export const PaymentsView = {
                 <span class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
                   ${Components.icon('search', 'w-3.5 h-3.5')}
                 </span>
-                <input type="text" id="ie-search-input" value="${ieSearch}" placeholder="Title, category, ref #..." class="w-full pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 text-slate-800"/>
+                <input type="text" id="ie-search-input" value="${escapeHtml(ieSearch)}" placeholder="Title, category, ref #..." class="w-full pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 text-slate-800"/>
               </div>
             </div>
 
@@ -422,7 +647,7 @@ export const PaymentsView = {
               <label class="block text-[10px] font-bold text-slate-400 uppercase mb-1">Category</label>
               <select id="ie-category-filter" class="w-full py-1.5 px-2.5 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-medium text-slate-800">
                 <option value="">All Categories</option>
-                ${categories.map(cat => `<option value="${cat}" ${ieCategoryFilter === cat ? 'selected' : ''}>${cat}</option>`).join('')}
+                ${categories.map(cat => `<option value="${escapeHtml(cat)}" ${ieCategoryFilter === cat ? 'selected' : ''}>${escapeHtml(cat)}</option>`).join('')}
               </select>
             </div>
 
@@ -440,8 +665,8 @@ export const PaymentsView = {
               <div class="flex-1">
                 <label class="block text-[10px] font-bold text-slate-400 uppercase mb-1">From / To</label>
                 <div class="flex gap-1">
-                  <input type="date" id="ie-start-date" value="${ieStartDate}" title="Start Date" class="w-1/2 py-1.5 px-1.5 text-[11px] bg-slate-50 border border-slate-200 rounded-lg"/>
-                  <input type="date" id="ie-end-date" value="${ieEndDate}" title="End Date" class="w-1/2 py-1.5 px-1.5 text-[11px] bg-slate-50 border border-slate-200 rounded-lg"/>
+                  <input type="date" id="ie-start-date" value="${escapeHtml(ieStartDate)}" title="Start Date" class="w-1/2 py-1.5 px-1.5 text-[11px] bg-slate-50 border border-slate-200 rounded-lg"/>
+                  <input type="date" id="ie-end-date" value="${escapeHtml(ieEndDate)}" title="End Date" class="w-1/2 py-1.5 px-1.5 text-[11px] bg-slate-50 border border-slate-200 rounded-lg"/>
                 </div>
               </div>
               ${(ieSearch || ieTypeFilter || ieCategoryFilter || ieMethodFilter || ieStartDate || ieEndDate) ? `
@@ -469,43 +694,45 @@ export const PaymentsView = {
                   <th class="py-3 px-4">Method</th>
                   <th class="py-3 px-4">Reference #</th>
                   <th class="py-3 px-4 text-right">Amount</th>
-                  ${(canEdit || canDelete) ? '<th class="py-3 px-4 text-right no-print">Actions</th>' : ''}
+                  ${hasAnyRowAction ? '<th class="py-3 px-4 text-right no-print">Actions</th>' : ''}
                 </tr>
               </thead>
               <tbody class="divide-y divide-slate-100">
                 ${entries.length > 0 ? entries.map(entry => {
                   const isInc = entry.entryType === 'income';
+                  const rowCanEdit = isInc ? canEditIncome : canEditExpense;
+                  const rowCanDelete = isInc ? canDeleteIncome : canDeleteExpense;
                   return `
                     <tr class="hover:bg-slate-50 transition-colors">
-                      <td class="py-3 px-4 tabular-nums font-mono text-slate-600 whitespace-nowrap">${entry.date}</td>
+                      <td class="py-3 px-4 tabular-nums font-mono text-slate-600 whitespace-nowrap">${escapeHtml(entry.date)}</td>
                       <td class="py-3 px-4 whitespace-nowrap">
                         <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold ${isInc ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200'}">
                           ${isInc ? 'Other Income' : 'Expense'}
                         </span>
                       </td>
                       <td class="py-3 px-4">
-                        <p class="font-semibold text-slate-900">${entry.title}</p>
-                        ${entry.description ? `<p class="text-[11px] text-slate-500">${entry.description}</p>` : ''}
-                        ${entry.notes ? `<p class="text-[10px] text-slate-400 italic mt-0.5">${entry.notes}</p>` : ''}
+                        <p class="font-semibold text-slate-900">${escapeHtml(entry.title)}</p>
+                        ${entry.description ? `<p class="text-[11px] text-slate-500">${escapeHtml(entry.description)}</p>` : ''}
+                        ${entry.notes ? `<p class="text-[10px] text-slate-400 italic mt-0.5">${escapeHtml(entry.notes)}</p>` : ''}
                       </td>
                       <td class="py-3 px-4">
-                        <span class="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[11px] font-medium">${entry.category}</span>
+                        <span class="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[11px] font-medium">${escapeHtml(entry.category)}</span>
                       </td>
-                      <td class="py-3 px-4"><span class="px-1.5 py-0.5 rounded bg-slate-100 font-mono text-[11px]">${entry.paymentMethod}</span></td>
-                      <td class="py-3 px-4 font-mono text-slate-500">${entry.referenceNumber || '—'}</td>
+                      <td class="py-3 px-4"><span class="px-1.5 py-0.5 rounded bg-slate-100 font-mono text-[11px]">${escapeHtml(entry.paymentMethod)}</span></td>
+                      <td class="py-3 px-4 font-mono text-slate-500">${escapeHtml(entry.referenceNumber || '—')}</td>
                       <td class="py-3 px-4 text-right tabular-nums font-bold ${isInc ? 'text-emerald-600' : 'text-rose-600'} whitespace-nowrap">
-                        ${isInc ? '+' : '-'}${currency}${(parseFloat(entry.amount) || 0).toFixed(2)}
+                        ${isInc ? '+' : '-'}${escapeHtml(currency)}${(parseFloat(entry.amount) || 0).toFixed(2)}
                       </td>
-                      ${(canEdit || canDelete) ? `
+                      ${hasAnyRowAction ? `
                         <td class="py-3 px-4 text-right whitespace-nowrap no-print">
                           <div class="inline-flex items-center gap-1">
-                            ${canEdit ? `
-                              <button class="edit-ie-btn p-1.5 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-md transition-colors" data-type="${entry.entryType}" data-id="${entry.id}" title="Edit">
+                            ${rowCanEdit ? `
+                              <button class="edit-ie-btn p-1.5 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-md transition-colors" data-type="${escapeHtml(entry.entryType)}" data-id="${escapeHtml(entry.id)}" title="Edit">
                                 ${Components.icon('edit', 'w-4 h-4')}
                               </button>
                             ` : ''}
-                            ${canDelete ? `
-                              <button class="delete-ie-btn p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-md transition-colors" data-type="${entry.entryType}" data-id="${entry.id}" title="Delete">
+                            ${rowCanDelete ? `
+                              <button class="delete-ie-btn p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-md transition-colors" data-type="${escapeHtml(entry.entryType)}" data-id="${escapeHtml(entry.id)}" title="Delete">
                                 ${Components.icon('trash-2', 'w-4 h-4')}
                               </button>
                             ` : ''}
@@ -515,7 +742,7 @@ export const PaymentsView = {
                     </tr>
                   `;
                 }).join('') : `
-                  <tr><td colspan="${(canEdit || canDelete) ? 8 : 7}" class="p-8 text-center text-slate-400">No income or expense entries match the active filters.</td></tr>
+                  <tr><td colspan="${hasAnyRowAction ? 8 : 7}" class="p-8 text-center text-slate-400">No income or expense entries match the active filters.</td></tr>
                 `}
               </tbody>
             </table>
@@ -610,7 +837,7 @@ export const PaymentsView = {
             <span class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
               ${Components.icon('search', 'w-3.5 h-3.5')}
             </span>
-            <input type="text" id="hist-search-input" value="${histSearch}" placeholder="Search reference, name, category..." class="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 text-slate-800"/>
+            <input type="text" id="hist-search-input" value="${escapeHtml(histSearch)}" placeholder="Search reference, name, category..." class="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 text-slate-800"/>
           </div>
         </div>
 
@@ -632,7 +859,7 @@ export const PaymentsView = {
               <tbody class="divide-y divide-slate-100">
                 ${entries.length > 0 ? entries.map(row => `
                   <tr class="hover:bg-slate-50">
-                    <td class="py-3 px-4 tabular-nums font-mono">${row.date}</td>
+                    <td class="py-3 px-4 tabular-nums font-mono">${escapeHtml(row.date)}</td>
                     <td class="py-3 px-4">
                       <span class="px-2 py-0.5 rounded text-[10px] font-bold ${
                         row.kind === 'fee' ? 'bg-blue-50 text-blue-700 border border-blue-200' :
@@ -642,16 +869,16 @@ export const PaymentsView = {
                         ${row.kind === 'fee' ? 'Student Fee' : row.kind === 'income' ? 'Other Income' : 'Expense'}
                       </span>
                     </td>
-                    <td class="py-3 px-4 font-semibold text-slate-900">${row.title}</td>
-                    <td class="py-3 px-4">${row.category}</td>
-                    <td class="py-3 px-4"><span class="px-1.5 py-0.5 rounded bg-slate-100 font-mono text-[11px]">${row.method}</span></td>
-                    <td class="py-3 px-4 font-mono text-slate-500">${row.ref || '—'}</td>
+                    <td class="py-3 px-4 font-semibold text-slate-900">${escapeHtml(row.title)}</td>
+                    <td class="py-3 px-4">${escapeHtml(row.category)}</td>
+                    <td class="py-3 px-4"><span class="px-1.5 py-0.5 rounded bg-slate-100 font-mono text-[11px]">${escapeHtml(row.method)}</span></td>
+                    <td class="py-3 px-4 font-mono text-slate-500">${escapeHtml(row.ref || '—')}</td>
                     <td class="py-3 px-4 text-right tabular-nums font-bold ${row.isOutflow ? 'text-rose-600' : 'text-emerald-600'}">
-                      ${row.isOutflow ? '-' : '+'}${currency}${row.amount.toFixed(2)}
+                      ${row.isOutflow ? '-' : '+'}${escapeHtml(currency)}${row.amount.toFixed(2)}
                     </td>
                     <td class="py-3 px-4 text-right">
                       ${row.kind === 'fee' ? `
-                        <button class="hist-receipt-btn text-blue-600 hover:underline font-semibold" data-id="${row.id}">Receipt</button>
+                        <button class="hist-receipt-btn text-blue-600 hover:underline font-semibold" data-id="${escapeHtml(row.id)}">Receipt</button>
                       ` : '<span class="text-slate-400">—</span>'}
                     </td>
                   </tr>
@@ -672,7 +899,83 @@ export const PaymentsView = {
       btn.addEventListener('click', () => {
         activeTab = btn.dataset.tab;
         this.render(container);
+        const resourcesByTab = {
+          ledger: ['fee-ledger', 'invoices', 'payments', 'receipts', 'fee-structures', 'financial-summary'],
+          'fee-structure': ['fee-structures'],
+          'income-expenses': ['financial-summary'],
+          history: ['payments', 'receipts'],
+        };
+        Synchronization.refreshResources(resourcesByTab[activeTab] || ['payments']);
       });
+    });
+
+    const addMonthlyPlanBtn = container.querySelector('#add-monthly-fee-structure-btn');
+    addMonthlyPlanBtn?.addEventListener('click', () => this.openMonthlyFeeStructureModal(null, container));
+    container.querySelectorAll('.fee-plan-view-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const plan = Data.getMonthlyFeeStructures().find(item => item.id === btn.dataset.id);
+        if (plan) this.openMonthlyFeeStructureDetails(plan);
+      });
+    });
+    container.querySelectorAll('.fee-plan-history-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const plan = Data.getMonthlyFeeStructures().find(item => item.classroomId === btn.dataset.class && item.isActive)
+          || Data.getMonthlyFeeStructures().find(item => item.classroomId === btn.dataset.class);
+        if (plan) this.openMonthlyFeeStructureDetails(plan, true);
+      });
+    });
+    container.querySelectorAll('.fee-plan-edit-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const plan = Data.getMonthlyFeeStructures().find(item => item.id === btn.dataset.id);
+        if (plan) this.openMonthlyFeeStructureModal(plan, container);
+      });
+    });
+    container.querySelectorAll('.fee-plan-toggle-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const plan = Data.getMonthlyFeeStructures().find(item => item.id === btn.dataset.id);
+        if (!plan) return;
+        const activate = btn.dataset.active === 'true';
+        const action = async () => {
+          try {
+            await Data.setMonthlyFeeStructureActive(plan.id, activate);
+            Components.showToast(activate ? 'A new monthly fee version was activated.' : 'Fee structure deactivated.', 'success');
+            await Synchronization.refreshResources(['fee-structures', 'fee-ledger', 'financial-summary']);
+            this.render(container);
+          } catch (error) {
+            Components.showToast(error.message || 'The fee structure status could not be changed.', 'error');
+          }
+        };
+        Components.confirmDialog({
+          title: activate ? 'Activate Fee Structure' : 'Deactivate Fee Structure',
+          message: activate
+            ? 'This creates a new effective-dated version using the saved amounts. No historical invoice will change.'
+            : 'This stops the fee structure from applying to future billing periods. Existing obligations and payments will remain unchanged.',
+          confirmText: activate ? 'Activate' : 'Deactivate',
+          isDestructive: !activate,
+          onConfirm: action,
+        });
+      });
+    });
+
+    const generateMonthlyBtn = container.querySelector('#generate-monthly-obligations-btn');
+    generateMonthlyBtn?.addEventListener('click', async () => {
+      generateMonthlyBtn.disabled = true;
+      generateMonthlyBtn.textContent = `Generating ${activeMonth}…`;
+      try {
+        const result = await Data.generateMonthlyInvoices(activeMonth);
+        await Synchronization.refreshResources(['invoices', 'fee-ledger', 'payments', 'receipts', 'financial-summary']);
+        const missingCount = (result.classes_without_fee_structure || []).length;
+        Components.showToast(
+          `Generated ${result.generated} invoices; ${result.already_exists} already existed.${missingCount ? ` ${missingCount} classes need fee setup.` : ''}`,
+          missingCount ? 'warning' : 'success',
+          5000
+        );
+        this.render(container);
+      } catch (error) {
+        Components.showToast(error.message || 'Monthly obligations could not be generated.', 'error', 5000);
+        generateMonthlyBtn.disabled = false;
+        generateMonthlyBtn.textContent = `Generate ${activeMonth} Obligations`;
+      }
     });
 
     // Fee Ledger events
@@ -680,7 +983,9 @@ export const PaymentsView = {
     if (monthInput) {
       monthInput.addEventListener('change', (e) => {
         activeMonth = e.target.value;
+        Data.setFeeLedgerMonth(activeMonth);
         this.render(container);
+        Synchronization.refreshResources(['fee-ledger']);
       });
     }
 
@@ -848,17 +1153,24 @@ export const PaymentsView = {
 
         Components.confirmDialog({
           title: `Delete ${type === 'income' ? 'Income' : 'Expense'}: ${existing.title}`,
-          message: `Are you sure you want to permanently remove <strong>${existing.title}</strong> (${currency}${(parseFloat(existing.amount) || 0).toFixed(2)})? Financial totals will recalculate immediately.`,
+          messageHtml: trustedHtml`Are you sure you want to permanently remove <strong>${existing.title}</strong> (${currency}${(parseFloat(existing.amount) || 0).toFixed(2)})? Financial totals will recalculate immediately.`,
           confirmText: 'Delete Entry',
           isDestructive: true,
-          onConfirm: () => {
-            if (type === 'income') {
-              Data.deleteIncome(id);
-            } else {
-              Data.deleteExpense(id);
+          onConfirm: async () => {
+            try {
+              if (type === 'income') {
+                await Data.deleteIncome(id);
+              } else {
+                await Data.deleteExpense(id);
+              }
+              Components.showToast(`${type === 'income' ? 'Income' : 'Expense'} entry deleted.`, 'success');
+              this.render(container);
+            } catch (err) {
+              Components.showToast(
+                err?.message || `Failed to delete ${type === 'income' ? 'income' : 'expense'} entry.`,
+                'error'
+              );
             }
-            Components.showToast(`${type === 'income' ? 'Income' : 'Expense'} entry deleted.`, 'success');
-            this.render(container);
           }
         });
       });
@@ -919,6 +1231,16 @@ export const PaymentsView = {
   openIncomeExpenseModal(type = 'income', existing = null, parentContainer) {
     const isEdit = !!existing;
     const isIncome = type === 'income';
+    const user = Auth.getCurrentUser();
+    const requiredModule = isIncome ? 'income' : 'expenses';
+    const requiredAction = isEdit ? 'edit' : 'add';
+    if (user && !Permissions.hasPermission(user, requiredModule, requiredAction)) {
+      Components.showToast(
+        `Permission denied: You do not have permission to ${isEdit ? 'edit' : 'record'} ${isIncome ? 'income' : 'expense'} entries.`,
+        'error'
+      );
+      return;
+    }
     const settings = Data.getSettings();
     const currency = settings.currencySymbol || '$';
     const today = new Date().toISOString().split('T')[0];
@@ -929,26 +1251,26 @@ export const PaymentsView = {
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label class="block font-semibold text-slate-700 mb-1">1. Title <span class="text-rose-500">*</span></label>
-            <input type="text" name="title" required placeholder="${isIncome ? 'e.g. Community Waqf Donation' : 'e.g. Monthly Electricity Bill'}" value="${isEdit ? existing.title : ''}" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600"/>
+            <input type="text" name="title" required placeholder="${isIncome ? 'e.g. Community Waqf Donation' : 'e.g. Monthly Electricity Bill'}" value="${isEdit ? escapeHtml(existing.title || '') : ''}" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600"/>
           </div>
           <div>
             <label class="block font-semibold text-slate-700 mb-1">2. Category <span class="text-rose-500">*</span></label>
-            <input list="ie-cat-datalist" name="category" required placeholder="Select or type category" value="${isEdit ? existing.category : presetCats[0]}" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600"/>
+            <input list="ie-cat-datalist" name="category" required placeholder="Select or type category" value="${escapeHtml(isEdit ? (existing.category || '') : presetCats[0])}" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600"/>
             <datalist id="ie-cat-datalist">
-              ${presetCats.map(c => `<option value="${c}">`).join('')}
+              ${presetCats.map(c => `<option value="${escapeHtml(c)}">`).join('')}
             </datalist>
           </div>
         </div>
 
         <div>
           <label class="block font-semibold text-slate-700 mb-1">3. Description</label>
-          <input type="text" name="description" placeholder="Brief explanation of the transaction..." value="${isEdit ? (existing.description || '') : ''}" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600"/>
+          <input type="text" name="description" placeholder="Brief explanation of the transaction..." value="${isEdit ? escapeHtml(existing.description || '') : ''}" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600"/>
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
-            <label class="block font-semibold text-slate-700 mb-1">4. Amount (${currency}) <span class="text-rose-500">*</span></label>
-            <input type="number" name="amount" step="0.01" min="0.01" required value="${isEdit ? existing.amount : ''}" placeholder="0.00" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-mono font-bold"/>
+            <label class="block font-semibold text-slate-700 mb-1">4. Amount (${escapeHtml(currency)}) <span class="text-rose-500">*</span></label>
+            <input type="number" name="amount" step="0.01" min="0.01" required value="${isEdit ? escapeHtml(existing.amount ?? '') : ''}" placeholder="0.00" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-mono font-bold"/>
           </div>
           <div>
             <label class="block font-semibold text-slate-700 mb-1">5. Payment Method <span class="text-rose-500">*</span></label>
@@ -960,18 +1282,18 @@ export const PaymentsView = {
           </div>
           <div>
             <label class="block font-semibold text-slate-700 mb-1">6. Date <span class="text-rose-500">*</span></label>
-            <input type="date" name="date" required value="${isEdit ? existing.date : today}" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600"/>
+            <input type="date" name="date" required value="${escapeHtml(isEdit ? (existing.date || today) : today)}" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600"/>
           </div>
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label class="block font-semibold text-slate-700 mb-1">7. Reference Number</label>
-            <input type="text" name="referenceNumber" placeholder="${isIncome ? 'e.g. INC-2026-101' : 'e.g. EXP-2026-101'}" value="${isEdit ? (existing.referenceNumber || '') : ''}" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-mono"/>
+            <input type="text" name="referenceNumber" placeholder="${isIncome ? 'e.g. INC-2026-101' : 'e.g. EXP-2026-101'}" value="${isEdit ? escapeHtml(existing.referenceNumber || '') : ''}" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-mono"/>
           </div>
           <div>
             <label class="block font-semibold text-slate-700 mb-1">8. Notes</label>
-            <input type="text" name="notes" placeholder="Optional internal remarks..." value="${isEdit ? (existing.notes || '') : ''}" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600"/>
+            <input type="text" name="notes" placeholder="Optional internal remarks..." value="${isEdit ? escapeHtml(existing.notes || '') : ''}" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600"/>
           </div>
         </div>
 
@@ -991,9 +1313,17 @@ export const PaymentsView = {
     Components.openModal(content, title, { maxWidth: 'max-w-xl' });
     document.getElementById('ie-modal-cancel').addEventListener('click', () => Components.closeModal());
 
-    document.getElementById('ie-form').addEventListener('submit', (e) => {
+    document.getElementById('ie-form').addEventListener('submit', async (e) => {
       e.preventDefault();
-      const fd = new FormData(e.target);
+      const form = e.target;
+      const submitBtn = form.querySelector('button[type="submit"]');
+      const originalLabel = submitBtn ? submitBtn.textContent : '';
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = isEdit ? 'Updating...' : 'Saving...';
+      }
+
+      const fd = new FormData(form);
       const payload = {
         title: fd.get('title'),
         category: fd.get('category'),
@@ -1005,26 +1335,37 @@ export const PaymentsView = {
         notes: fd.get('notes')
       };
 
-      if (isIncome) {
-        if (isEdit) {
-          Data.updateIncome(existing.id, payload);
-          Components.showToast(`Income "${payload.title}" updated.`, 'success');
+      try {
+        if (isIncome) {
+          if (isEdit) {
+            await Data.updateIncome(existing.id, payload);
+            Components.showToast(`Income "${payload.title}" updated.`, 'success');
+          } else {
+            await Data.addIncome(payload);
+            Components.showToast(`Income "${payload.title}" recorded.`, 'success');
+          }
         } else {
-          Data.addIncome(payload);
-          Components.showToast(`Income "${payload.title}" recorded.`, 'success');
+          if (isEdit) {
+            await Data.updateExpense(existing.id, payload);
+            Components.showToast(`Expense "${payload.title}" updated.`, 'success');
+          } else {
+            await Data.addExpense(payload);
+            Components.showToast(`Expense "${payload.title}" recorded.`, 'success');
+          }
         }
-      } else {
-        if (isEdit) {
-          Data.updateExpense(existing.id, payload);
-          Components.showToast(`Expense "${payload.title}" updated.`, 'success');
-        } else {
-          Data.addExpense(payload);
-          Components.showToast(`Expense "${payload.title}" recorded.`, 'success');
-        }
-      }
 
-      Components.closeModal();
-      this.render(parentContainer);
+        Components.closeModal();
+        this.render(parentContainer);
+      } catch (err) {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = originalLabel;
+        }
+        Components.showToast(
+          err?.message || `Failed to save ${isIncome ? 'income' : 'expense'} entry.`,
+          'error'
+        );
+      }
     });
   },
 
@@ -1035,8 +1376,13 @@ export const PaymentsView = {
     const classes = Data.getClasses();
 
     const selectedStudent = preselectedStudentId ? Data.getStudentById(preselectedStudentId) : students[0];
-    const initialCategory = 'Class Fee';
-    const initialDue = initialCategory === 'Class Fee' ? settings.classFeeMonthly : settings.schoolFeeMonthly;
+    const initialLedgerRow = selectedStudent
+      ? Data.getStudentFeeLedger(activeMonth).find(item => item.studentId === selectedStudent.id)
+      : null;
+    const initialRemaining = initialLedgerRow ? initialLedgerRow.outstandingBalance : 0;
+    const hasInitialInvoice = selectedStudent && Data.getInvoices(selectedStudent.id).some(invoice =>
+      invoice.month === activeMonth && (invoice.status || '').toLowerCase() !== 'cancelled'
+    );
     const today = new Date().toISOString().split('T')[0];
 
     const content = `
@@ -1047,8 +1393,8 @@ export const PaymentsView = {
             ${students.map(s => {
               const cls = classes.find(c => c.id === s.classId);
               return `
-                <option value="${s.id}" ${selectedStudent && selectedStudent.id === s.id ? 'selected' : ''}>
-                  ${s.fullName} (${s.id} · ${cls ? cls.name : ''})
+                <option value="${escapeHtml(s.id)}" ${selectedStudent && selectedStudent.id === s.id ? 'selected' : ''}>
+                  ${escapeHtml(s.fullName)} (${escapeHtml(s.admissionNumber || 'Student')} · ${escapeHtml(cls ? cls.name : '')})
                 </option>
               `;
             }).join('')}
@@ -1057,19 +1403,17 @@ export const PaymentsView = {
 
         <div class="grid grid-cols-2 gap-3">
           <div>
-            <label class="block font-semibold text-slate-700 mb-1">Fee Category <span class="text-rose-500">*</span></label>
-            <select name="feeCategory" id="pay-category-select" required class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-medium">
-              <option value="Class Fee" selected>Class Fee</option>
-              <option value="School Fee">School Fee</option>
-            </select>
+            <label class="block font-semibold text-slate-700 mb-1">Fee Type</label>
+            <input name="feeCategory" id="pay-category-select" type="text" value="Monthly Fee" readonly class="w-full px-3 py-2 bg-slate-100 border border-slate-200 rounded-lg font-medium" />
           </div>
           <div>
             <label class="block font-semibold text-slate-700 mb-1">Billing Month <span class="text-rose-500">*</span></label>
-            <input 
-              type="month" 
-              name="month" 
-              required 
-              value="${activeMonth}" 
+            <input
+              type="month"
+              name="month"
+              id="pay-month-input"
+              required
+              value="${escapeHtml(activeMonth)}"
               class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-medium text-slate-800"
             />
           </div>
@@ -1077,26 +1421,27 @@ export const PaymentsView = {
 
         <div class="grid grid-cols-2 gap-3">
           <div>
-            <label class="block font-semibold text-slate-700 mb-1">Amount Due (${currency})</label>
-            <input 
-              type="number" 
-              name="amountDue" 
-              id="pay-amount-due" 
-              readonly 
-              value="${initialDue}" 
+            <label class="block font-semibold text-slate-700 mb-1">Amount Due (${escapeHtml(currency)})</label>
+            <input
+              type="number"
+              name="amountDue"
+              id="pay-amount-due"
+              readonly
+              value="${initialRemaining.toFixed(2)}"
               class="w-full px-3 py-2 bg-slate-100 border border-slate-200 rounded-lg font-mono font-bold text-slate-700 cursor-not-allowed"
             />
           </div>
           <div>
-            <label class="block font-semibold text-slate-700 mb-1">Amount Paid (${currency}) <span class="text-rose-500">*</span></label>
-            <input 
-              type="number" 
-              name="amountPaid" 
-              id="pay-amount-paid" 
-              step="0.01" 
-              min="1" 
-              required 
-              value="${initialDue}" 
+            <label class="block font-semibold text-slate-700 mb-1">Amount Paid (${escapeHtml(currency)}) <span class="text-rose-500">*</span></label>
+            <input
+              type="number"
+              name="amountPaid"
+              id="pay-amount-paid"
+              step="0.01"
+              min="0.01"
+              max="${initialRemaining.toFixed(2)}"
+              required
+              value="${initialRemaining.toFixed(2)}"
               class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-mono font-bold text-emerald-700"
             />
           </div>
@@ -1113,11 +1458,11 @@ export const PaymentsView = {
           </div>
           <div>
             <label class="block font-semibold text-slate-700 mb-1">Payment Date <span class="text-rose-500">*</span></label>
-            <input 
-              type="date" 
-              name="paymentDate" 
-              required 
-              value="${today}" 
+            <input
+              type="date"
+              name="paymentDate"
+              required
+              value="${today}"
               class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 text-slate-800"
             />
           </div>
@@ -1125,24 +1470,25 @@ export const PaymentsView = {
 
         <div>
           <label class="block font-semibold text-slate-700 mb-1">Transaction Reference (Optional)</label>
-          <input 
-            type="text" 
-            name="transactionRef" 
-            placeholder="e.g. ZAAD-789012 or Cash Receipt #104" 
+          <input
+            type="text"
+            name="transactionRef"
+            placeholder="e.g. ZAAD-789012 or Cash Receipt #104"
             class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-mono"
           />
         </div>
 
         <div class="p-3 bg-slate-50 border border-slate-200 rounded-lg flex items-center justify-between text-xs text-slate-600">
           <span>Remaining Balance for this obligation:</span>
-          <span id="remaining-balance-preview" class="font-bold font-mono text-emerald-600 tabular-nums">${currency}0.00</span>
+          <span id="remaining-balance-preview" class="font-bold font-mono text-emerald-600 tabular-nums">${escapeHtml(currency)}0.00</span>
         </div>
+        <p id="payment-invoice-warning" class="${hasInitialInvoice ? 'hidden' : ''} rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">Generate a monthly obligation for this student and billing month before recording payment.</p>
 
         <div class="flex items-center justify-end gap-3 pt-4 border-t border-slate-100">
           <button type="button" id="modal-cancel-pay" class="px-4 py-2 text-xs font-medium text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors">
             Cancel
           </button>
-          <button type="submit" class="px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm transition-colors">
+          <button type="submit" ${!hasInitialInvoice || initialRemaining <= 0 ? 'disabled' : ''} class="px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm transition-colors disabled:opacity-50">
             Record Transaction & Issue Receipt
           </button>
         </div>
@@ -1153,31 +1499,50 @@ export const PaymentsView = {
 
     document.getElementById('modal-cancel-pay').addEventListener('click', () => Components.closeModal());
 
-    const catSelect = document.getElementById('pay-category-select');
     const dueInput = document.getElementById('pay-amount-due');
     const paidInput = document.getElementById('pay-amount-paid');
     const balancePreview = document.getElementById('remaining-balance-preview');
+    const studentSelect = document.getElementById('pay-student-select');
+    const monthInput = document.getElementById('pay-month-input');
+    const paymentSubmit = document.querySelector('#record-payment-form button[type="submit"]');
+    const invoiceWarning = document.getElementById('payment-invoice-warning');
+
+    const refreshPaymentAmounts = () => {
+      const row = Data.getStudentFeeLedger(monthInput.value).find(item => item.studentId === studentSelect.value);
+      const due = row?.outstandingBalance ?? 0;
+      const invoice = Data.getInvoices(studentSelect.value).find(item =>
+        item.month === monthInput.value && (item.status || '').toLowerCase() !== 'cancelled'
+      );
+      const remaining = Math.max(0, due);
+      dueInput.value = remaining.toFixed(2);
+      paidInput.value = remaining.toFixed(2);
+      paidInput.max = remaining.toFixed(2);
+      if (paymentSubmit) paymentSubmit.disabled = !invoice || remaining <= 0;
+      if (invoiceWarning) invoiceWarning.classList.toggle('hidden', !!invoice);
+      updatePreview();
+    };
 
     const updatePreview = () => {
       const due = parseFloat(dueInput.value) || 0;
       const paid = parseFloat(paidInput.value) || 0;
-      const rem = Math.max(0, due - paid);
+      const validPaid = Math.min(Math.max(0, paid), due);
+      const rem = Math.max(0, due - validPaid);
       balancePreview.textContent = `${currency}${rem.toFixed(2)}`;
       balancePreview.className = rem > 0 ? 'font-bold font-mono text-rose-600' : 'font-bold font-mono text-emerald-600';
     };
 
-    if (catSelect) {
-      catSelect.addEventListener('change', (e) => {
-        const val = e.target.value === 'Class Fee' ? settings.classFeeMonthly : settings.schoolFeeMonthly;
-        dueInput.value = val;
-        paidInput.value = val;
-        updatePreview();
-      });
-    }
+    studentSelect?.addEventListener('change', refreshPaymentAmounts);
+    monthInput?.addEventListener('change', refreshPaymentAmounts);
 
     if (paidInput) {
       paidInput.addEventListener('input', updatePreview);
+      paidInput.addEventListener('change', () => {
+        const maxAmount = parseFloat(dueInput.value) || 0;
+        if ((parseFloat(paidInput.value) || 0) > maxAmount) paidInput.value = maxAmount.toFixed(2);
+        updatePreview();
+      });
     }
+    updatePreview();
 
     document.getElementById('record-payment-form').addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -1195,12 +1560,21 @@ export const PaymentsView = {
 
       // Resolve matching invoice if available
       const invoices = Data.getInvoices(formData.get('studentId'));
-      const activeInvoice = invoices.find(inv => inv.month === formData.get('month') && inv.status !== 'PAID' && inv.status !== 'CANCELLED') || invoices[0];
+      const activeInvoice = invoices.find(inv => inv.month === formData.get('month') && !['paid', 'cancelled'].includes((inv.status || '').toLowerCase()));
+
+      if (!activeInvoice) {
+        Components.showToast('Generate the monthly obligation before recording payment.', 'warning', 5000);
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.innerHTML = origText;
+        }
+        return;
+      }
 
       const paymentPayload = {
         studentId: formData.get('studentId'),
         invoiceId: activeInvoice ? activeInvoice.id : null,
-        feeCategory: formData.get('feeCategory'),
+        feeCategory: 'Monthly Fee',
         month: formData.get('month'),
         amountDue: formData.get('amountDue'),
         amountPaid: formData.get('amountPaid'),
@@ -1246,6 +1620,7 @@ export const PaymentsView = {
           if (student) {
             Components.showReceiptModal(confirmedPayment, student, studentClass, settings);
           }
+          Synchronization.refreshResources(['payments', 'receipts', 'invoices', 'fee-ledger', 'financial-summary']);
           // Re-render ledger — payment is now CONFIRMED and will appear in totals.
           if (parentContainer) this.render(parentContainer);
         }).catch((confirmErr) => {
@@ -1288,8 +1663,8 @@ export const PaymentsView = {
       <div class="space-y-4">
         <div class="flex items-center justify-between pb-3 border-b border-slate-200">
           <div>
-            <h3 class="text-sm font-bold text-slate-900">${student.fullName}</h3>
-            <p class="text-xs text-slate-500 font-mono">ID: ${student.id} · Class: ${studentClass ? studentClass.name : 'N/A'}</p>
+            <h3 class="text-sm font-bold text-slate-900">${escapeHtml(student.fullName)}</h3>
+            <p class="text-xs text-slate-500 font-mono">Student ID: ${escapeHtml(student.admissionNumber || '—')} · Class: ${escapeHtml(studentClass ? studentClass.name : 'N/A')}</p>
           </div>
           <span class="text-xs text-slate-500">${payments.length} transactions recorded</span>
         </div>
@@ -1309,13 +1684,13 @@ export const PaymentsView = {
             <tbody class="divide-y divide-slate-100">
               ${payments.length > 0 ? payments.map(p => `
                 <tr class="hover:bg-slate-50">
-                  <td class="py-2 px-3 tabular-nums">${p.paymentDate}</td>
-                  <td class="py-2 px-3 font-medium text-slate-800">${p.feeCategory}</td>
-                  <td class="py-2 px-3 font-mono text-slate-500">${p.month}</td>
-                  <td class="py-2 px-3"><span class="px-1.5 py-0.5 rounded bg-slate-100 text-[10px] font-mono">${p.paymentMethod}</span></td>
-                  <td class="py-2 px-3 text-right tabular-nums font-bold text-emerald-600">${currency}${p.amountPaid.toFixed(2)}</td>
+                  <td class="py-2 px-3 tabular-nums">${escapeHtml(p.paymentDate)}</td>
+                  <td class="py-2 px-3 font-medium text-slate-800">${escapeHtml(p.feeCategory)}</td>
+                  <td class="py-2 px-3 font-mono text-slate-500">${escapeHtml(p.month)}</td>
+                  <td class="py-2 px-3"><span class="px-1.5 py-0.5 rounded bg-slate-100 text-[10px] font-mono">${escapeHtml(p.paymentMethod)}</span></td>
+                  <td class="py-2 px-3 text-right tabular-nums font-bold text-emerald-600">${escapeHtml(currency)}${p.amountPaid.toFixed(2)}</td>
                   <td class="py-2 px-3 text-right">
-                    <button class="view-single-receipt-btn text-blue-600 hover:underline font-semibold" data-id="${p.id}">
+                    <button class="view-single-receipt-btn text-blue-600 hover:underline font-semibold" data-id="${escapeHtml(p.id)}">
                       Print
                     </button>
                   </td>
@@ -1343,16 +1718,15 @@ export const PaymentsView = {
     const settings = Data.getSettings();
     const currency = settings.currencySymbol || '$';
 
-    const headers = ['Student ID', 'Student Name', 'Class', 'Period', 'Class Fee Status', 'School Fee Status', `Amount Paid (${currency})`, `Outstanding Balance (${currency})`];
+    const headers = ['Student ID', 'Full Name', 'Class', `Monthly Fee (${currency})`, `Amount Paid (${currency})`, `Outstanding Balance (${currency})`, 'Payment Status'];
     const rows = ledger.map(item => [
-      item.studentId,
+      item.admissionNumber,
       item.studentName,
       item.className,
-      item.targetMonth,
-      item.classFeeStatus,
-      item.schoolFeeStatus,
+      item.monthlyFee,
       item.totalPaid,
-      item.outstandingBalance
+      item.outstandingBalance,
+      item.status,
     ]);
 
     Components.exportToExcel(

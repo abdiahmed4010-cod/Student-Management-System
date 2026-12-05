@@ -7,12 +7,11 @@
 import { Data } from './data.js';
 import { Auth } from './auth.js';
 import { Permissions } from './permissions.js';
-import { Components } from './components.js';
+import { Components, escapeHtml, trustedHtml } from './components.js';
 
 let selectedSourceClassId = '';
 let selectedDestClassId = '';
-let selectedAcademicYear = '2026-2027';
-let selectedTerm = 'Term 1';
+let selectedAcademicYear = null;
 let selectedStudentIds = [];
 
 export const PromotionView = {
@@ -31,6 +30,9 @@ export const PromotionView = {
       return;
     }
 
+    if (!selectedAcademicYear) {
+      selectedAcademicYear = Data.getActiveAcademicYear();
+    }
     const classes = Data.getClasses();
     if (!selectedSourceClassId && classes.length > 0) {
       selectedSourceClassId = classes[0].id;
@@ -47,7 +49,7 @@ export const PromotionView = {
     const studentsInClass = selectedSourceClassId ? Data.getStudentsByClass(selectedSourceClassId) : [];
 
     // Check Final Exam registration rule!
-    const eligibility = Data.checkPromotionEligibility(selectedSourceClassId, selectedAcademicYear, selectedTerm);
+    const eligibility = Data.checkPromotionEligibility(selectedSourceClassId, selectedAcademicYear);
     const isEligible = eligibility.eligible;
 
     // Default select all students
@@ -77,8 +79,8 @@ export const PromotionView = {
               <label class="block text-xs font-semibold text-slate-700 mb-1">1. Select Current Class <span class="text-rose-500">*</span></label>
               <select id="promo-source-class" class="w-full py-2 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-semibold text-slate-900">
                 ${classes.map(c => `
-                  <option value="${c.id}" ${selectedSourceClassId === c.id ? 'selected' : ''}>
-                    ${c.name} (${Data.getStudentsByClass(c.id).length} students)
+                  <option value="${escapeHtml(c.id)}" ${selectedSourceClassId === c.id ? 'selected' : ''}>
+                    ${escapeHtml(c.name)} (${Data.getStudentsByClass(c.id).length} students)
                   </option>
                 `).join('')}
               </select>
@@ -89,8 +91,8 @@ export const PromotionView = {
               <select id="promo-dest-class" ${!isEligible ? 'disabled' : ''} class="w-full py-2 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-semibold text-slate-900 ${!isEligible ? 'opacity-50 cursor-not-allowed' : ''}">
                 <option value="">-- Choose Next Grade Level --</option>
                 ${classes.filter(c => c.id !== selectedSourceClassId).map(c => `
-                  <option value="${c.id}" ${selectedDestClassId === c.id ? 'selected' : ''}>
-                    ${c.name} (${c.academicYear})
+                  <option value="${escapeHtml(c.id)}" ${selectedDestClassId === c.id ? 'selected' : ''}>
+                    ${escapeHtml(c.name)} (${escapeHtml(c.academicYear)})
                   </option>
                 `).join('')}
               </select>
@@ -98,12 +100,14 @@ export const PromotionView = {
 
             <div>
               <label class="block text-xs font-semibold text-slate-700 mb-1">Target Academic Year</label>
-              <input 
-                type="text" 
+              <select 
                 id="promo-year-input" 
-                value="${selectedAcademicYear}" 
                 class="w-full py-2 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 text-slate-800"
-              />
+              >
+                ${Data.getAcademicYears().map(yr => `
+                  <option value="${escapeHtml(yr)}" ${selectedAcademicYear === yr ? 'selected' : ''}>${escapeHtml(yr)}</option>
+                `).join('')}
+              </select>
             </div>
           </div>
 
@@ -114,7 +118,7 @@ export const PromotionView = {
               <div>
                 <strong class="font-bold text-sm block">Final Examination has not been registered yet.</strong>
                 <p class="mt-0.5 text-rose-700 leading-relaxed">
-                  Academic promotion for <strong>${currentClass ? currentClass.name : 'this class'}</strong> is blocked. Under institutional policy, grade progression can only be verified after the Final Examination marks sheet has been completed and saved.
+                  Academic promotion for <strong>${escapeHtml(currentClass ? currentClass.name : 'this class')}</strong> is blocked. Under institutional policy, grade progression can only be verified after the Final Examination marks sheet has been completed and saved.
                 </p>
               </div>
             </div>
@@ -124,7 +128,7 @@ export const PromotionView = {
               <div>
                 <strong class="font-bold text-sm block">Final Examination Verified</strong>
                 <p class="mt-0.5 text-emerald-700">
-                  The Final Examination is registered for <strong>${currentClass ? currentClass.name : ''}</strong>. You may review the promotion roster below and advance students to <strong>${destClass ? destClass.name : 'the destination class'}</strong>.
+                  The Final Examination is registered for <strong>${escapeHtml(currentClass ? currentClass.name : '')}</strong>. You may review the promotion roster below and advance students to <strong>${escapeHtml(destClass ? destClass.name : 'the destination class')}</strong>.
                 </p>
               </div>
             </div>
@@ -174,15 +178,15 @@ export const PromotionView = {
                         <input 
                           type="checkbox" 
                           class="student-promo-checkbox rounded text-blue-600" 
-                          data-id="${s.id}" 
+                          data-id="${escapeHtml(s.id)}" 
                           ${isChecked ? 'checked' : ''}
                           ${!isEligible ? 'disabled' : ''}
                         />
                       </td>
-                      <td class="py-3 px-4 font-mono font-medium text-blue-600">${s.id}</td>
-                      <td class="py-3 px-4 font-semibold text-slate-900">${s.fullName}</td>
-                      <td class="py-3 px-4 text-slate-500">${currentClass ? currentClass.name : ''}</td>
-                      <td class="py-3 px-4 font-semibold text-emerald-600">${destClass ? destClass.name : '—'}</td>
+                      <td class="py-3 px-4 font-mono font-medium text-blue-600">${escapeHtml(s.admissionNumber || '—')}</td>
+                      <td class="py-3 px-4 font-semibold text-slate-900">${escapeHtml(s.fullName)}</td>
+                      <td class="py-3 px-4 text-slate-500">${escapeHtml(currentClass ? currentClass.name : '')}</td>
+                      <td class="py-3 px-4 font-semibold text-emerald-600">${escapeHtml(destClass ? destClass.name : '—')}</td>
                       <td class="py-3 px-4 text-right">
                         <span class="inline-block px-2 py-0.5 rounded text-[11px] font-medium ${isEligible ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}">
                           ${isEligible ? 'Eligible for Advancement' : 'Final Exam Required'}
@@ -229,13 +233,13 @@ export const PromotionView = {
                     const newC = classes.find(c => c.id === p.newClassId);
                     return `
                       <tr>
-                        <td class="py-2.5 px-4 font-mono font-medium text-blue-600">${p.studentId}</td>
-                        <td class="py-2.5 px-4 font-semibold text-slate-900">${student ? student.fullName : '—'}</td>
-                        <td class="py-2.5 px-4 text-slate-500">${prevC ? prevC.name : p.previousClassId}</td>
-                        <td class="py-2.5 px-4 font-semibold text-emerald-600">${newC ? newC.name : p.newClassId}</td>
-                        <td class="py-2.5 px-4 font-mono">${p.academicYear}</td>
-                        <td class="py-2.5 px-4 tabular-nums">${p.promotedDate}</td>
-                        <td class="py-2.5 px-4 text-slate-500">${p.promotedBy}</td>
+                        <td class="py-2.5 px-4 font-mono font-medium text-blue-600">${escapeHtml(student ? (student.admissionNumber || '—') : '—')}</td>
+                        <td class="py-2.5 px-4 font-semibold text-slate-900">${escapeHtml(student ? student.fullName : '—')}</td>
+                        <td class="py-2.5 px-4 text-slate-500">${escapeHtml(prevC ? prevC.name : (p.previousClassId || '—'))}</td>
+                        <td class="py-2.5 px-4 font-semibold text-emerald-600">${escapeHtml(newC ? newC.name : (p.newClassId || '—'))}</td>
+                        <td class="py-2.5 px-4 font-mono">${escapeHtml(p.academicYear || '')}</td>
+                        <td class="py-2.5 px-4 tabular-nums">${escapeHtml(p.promotedDate || '')}</td>
+                        <td class="py-2.5 px-4 text-slate-500">${escapeHtml(p.promotedBy || '')}</td>
                       </tr>
                     `;
                   }).join('')}
@@ -328,22 +332,30 @@ export const PromotionView = {
 
         Components.confirmDialog({
           title: 'Confirm Student Promotion',
-          message: `Are you sure you want to promote <strong>${selectedStudentIds.length} students</strong> from <strong>${currentClass.name}</strong> to <strong>${destClass.name}</strong>? All historical academic, attendance, and financial records will be preserved.`,
+          messageHtml: trustedHtml`Are you sure you want to promote <strong>${selectedStudentIds.length} students</strong> from <strong>${currentClass.name}</strong> to <strong>${destClass.name}</strong>? All historical academic, attendance, and financial records will be preserved.`,
           confirmText: 'Execute Promotion',
-          onConfirm: () => {
-            const user = Auth.getCurrentUser();
-            const res = Data.promoteStudents(
-              selectedStudentIds,
-              selectedSourceClassId,
-              selectedDestClassId,
-              selectedAcademicYear,
-              user ? user.fullName : 'Chief Administrator'
-            );
+          onConfirm: async () => {
+            if (this._isPromoting) return;
+            this._isPromoting = true;
+            promoBtn.disabled = true;
+            try {
+              const res = await Data.promoteStudents(
+                selectedStudentIds,
+                selectedSourceClassId,
+                selectedDestClassId,
+                selectedAcademicYear
+              );
 
-            if (res.success) {
-              Components.showToast(`Successfully promoted ${res.count} students to ${destClass.name}!`, 'success', 4000);
-              selectedStudentIds = [];
-              this.render(container);
+              if (res.success) {
+                Components.showToast(`Successfully promoted ${res.count} students to ${destClass.name}!`, 'success', 4000);
+                selectedStudentIds = [];
+                this.render(container);
+              }
+            } catch (error) {
+              Components.showToast(error.message || 'Promotion could not be saved.', 'error', 5000);
+            } finally {
+              this._isPromoting = false;
+              promoBtn.disabled = false;
             }
           }
         });

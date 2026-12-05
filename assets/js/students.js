@@ -5,13 +5,11 @@
  */
 
 import { Data } from './data.js';
-import { Storage } from './storage.js';
 import { Auth } from './auth.js';
 import { Permissions } from './permissions.js';
-import { Components } from './components.js';
+import { Components, escapeHtml, trustedHtml, neutralizeSpreadsheetFormula } from './components.js';
 import { I18n } from './i18n.js';
 import { StudentImport } from './student-import.js';
-import { API } from './api.js';
 
 let currentSearch = '';
 let currentClassFilter = '';
@@ -38,9 +36,9 @@ export const StudentsView = {
     // Apply search and filters
     const filtered = baseStudents.filter(s => {
       const matchSearch = !currentSearch || 
-        s.fullName.toLowerCase().includes(currentSearch.toLowerCase()) ||
+        (s.fullName || '').toLowerCase().includes(currentSearch.toLowerCase()) ||
         String(s.admissionNumber || s.id).toLowerCase().includes(currentSearch.toLowerCase()) ||
-        s.parentPhone.includes(currentSearch);
+        (s.parentPhone || '').includes(currentSearch);
       
       const matchClass = !currentClassFilter || s.classId === currentClassFilter;
       const matchGender = !currentGenderFilter || s.gender === currentGenderFilter;
@@ -93,7 +91,7 @@ export const StudentsView = {
               type="text" 
               id="student-search-input" 
               placeholder="${I18n.t('students.searchPlaceholder', 'Search by name, ID, or phone...')}" 
-              value="${currentSearch}"
+              value="${escapeHtml(currentSearch)}"
               class="w-full ${I18n.isRTL() ? 'pr-9 pl-4' : 'pl-9 pr-4'} py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 focus:bg-white transition-all text-slate-900"
             />
           </div>
@@ -102,8 +100,8 @@ export const StudentsView = {
             <select id="student-class-filter" class="w-full md:w-44 py-2 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 text-slate-700">
               <option value="">${I18n.t('students.allClasses', 'All Classes')} (${baseStudents.length})</option>
               ${availableClasses.map(c => `
-                <option value="${c.id}" ${currentClassFilter === c.id ? 'selected' : ''}>
-                  ${c.name} (${baseStudents.filter(s => s.classId === c.id).length})
+                <option value="${escapeHtml(c.id)}" ${currentClassFilter === c.id ? 'selected' : ''}>
+                  ${escapeHtml(c.name)} (${baseStudents.filter(s => s.classId === c.id).length})
                 </option>
               `).join('')}
             </select>
@@ -141,31 +139,31 @@ export const StudentsView = {
                   const cls = classes.find(c => c.id === student.classId);
                   return `
                     <tr class="hover:bg-slate-50/80 transition-colors">
-                      <td class="py-3 px-4 font-mono font-medium text-blue-600">${student.admissionNumber || student.id}</td>
-                      <td class="py-3 px-4 font-semibold text-slate-900">${student.fullName}</td>
+                      <td class="py-3 px-4 font-mono font-medium text-blue-600">${escapeHtml(student.admissionNumber || student.id)}</td>
+                      <td class="py-3 px-4 font-semibold text-slate-900">${escapeHtml(student.fullName)}</td>
                       <td class="py-3 px-4">
                         <span class="inline-block px-2 py-0.5 rounded text-[11px] font-medium ${student.gender === 'Female' ? 'bg-rose-50 text-rose-700' : 'bg-blue-50 text-blue-700'}">
                           ${student.gender === 'Female' ? I18n.t('students.female', 'Female') : I18n.t('students.male', 'Male')}
                         </span>
                       </td>
-                      <td class="py-3 px-4 font-mono text-slate-600">${student.parentPhone}</td>
+                      <td class="py-3 px-4 font-mono text-slate-600">${escapeHtml(student.parentPhone || '—')}</td>
                       <td class="py-3 px-4">
                         <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium bg-slate-100 text-slate-800">
-                          ${cls ? cls.name : 'Unassigned'}
+                          ${escapeHtml(cls ? cls.name : 'Unassigned')}
                         </span>
                       </td>
                       <td class="py-3 px-4 text-right whitespace-nowrap">
                         <div class="inline-flex items-center gap-1">
-                          <button class="view-student-btn p-1.5 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-md transition-colors" data-id="${student.id}" title="${I18n.t('common.view', 'View Profile')}">
+                          <button class="view-student-btn p-1.5 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-md transition-colors" data-id="${escapeHtml(student.id)}" title="${I18n.t('common.view', 'View Profile')}">
                             ${Components.icon('eye', 'w-4 h-4')}
                           </button>
                           ${canEdit ? `
-                            <button class="edit-student-btn p-1.5 text-slate-500 hover:text-amber-600 hover:bg-amber-50 rounded-md transition-colors" data-id="${student.id}" title="${I18n.t('common.edit', 'Edit Student')}">
+                            <button class="edit-student-btn p-1.5 text-slate-500 hover:text-amber-600 hover:bg-amber-50 rounded-md transition-colors" data-id="${escapeHtml(student.id)}" title="${I18n.t('common.edit', 'Edit Student')}">
                               ${Components.icon('edit', 'w-4 h-4')}
                             </button>
                           ` : ''}
                           ${canDelete ? `
-                            <button class="delete-student-btn p-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-md transition-colors" data-id="${student.id}" title="${I18n.t('common.delete', 'Delete Student')}">
+                            <button class="delete-student-btn p-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-md transition-colors" data-id="${escapeHtml(student.id)}" title="${I18n.t('common.delete', 'Delete Student')}">
                               ${Components.icon('trash-2', 'w-4 h-4')}
                             </button>
                           ` : ''}
@@ -271,13 +269,19 @@ export const StudentsView = {
 
         Components.confirmDialog({
           title: I18n.t('students.deleteConfirmTitle', 'Delete Student Record'),
-          message: `${I18n.t('students.deleteConfirmMsg', 'Are you sure you want to delete')} <strong>${student.fullName}</strong> (${student.id})?`,
+          messageHtml: trustedHtml`${I18n.t('students.deleteConfirmMsg', 'Are you sure you want to delete')} <strong>${student.fullName}</strong> (${student.admissionNumber || student.id})?`,
           confirmText: I18n.t('common.delete', 'Delete'),
           isDestructive: true,
-          onConfirm: () => {
-            Data.deleteStudent(student.id);
-            Components.showToast(`Student ${student.fullName} deleted.`, 'success');
-            this.render(container);
+          onConfirm: async () => {
+            try {
+              await Data.deleteStudent(student.id);
+              Components.showToast(`Student ${student.fullName} deleted successfully.`, 'success');
+              this.render(container);
+            } catch (err) {
+              console.error('Delete student failed:', err);
+              const errMsg = err?.data?.detail || err?.data?.message || err?.message || 'Failed to delete student record from server.';
+              Components.showToast(errMsg, 'error', 6000);
+            }
           }
         });
       });
@@ -293,7 +297,7 @@ export const StudentsView = {
     }
     const autoId = isEdit
       ? (existingStudent.admissionNumber || existingStudent.id)
-      : Storage.generateNextStudentId();
+      : 'Assigned automatically after registration';
     const today = new Date().toISOString().split('T')[0];
 
     const content = `
@@ -302,8 +306,7 @@ export const StudentsView = {
           <label class="block font-semibold text-slate-700 mb-1">1. ${I18n.t('students.studentId', 'Student ID')} (Auto)</label>
           <input 
             type="text" 
-            name="id" 
-            value="${autoId}" 
+            value="${escapeHtml(autoId)}" 
             readonly 
             class="w-full px-3 py-2 bg-slate-100 border border-slate-200 rounded-lg font-mono text-blue-700 font-semibold cursor-not-allowed"
           />
@@ -316,7 +319,7 @@ export const StudentsView = {
             name="fullName" 
             required 
             placeholder="e.g. Ayan Hersi Warsame" 
-            value="${isEdit ? existingStudent.fullName : ''}"
+            value="${isEdit ? escapeHtml(existingStudent.fullName) : ''}"
             class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none"
           />
         </div>
@@ -335,7 +338,7 @@ export const StudentsView = {
             type="date" 
             name="dateOfBirth" 
             required 
-            value="${isEdit ? existingStudent.dateOfBirth : '2018-01-01'}"
+            value="${isEdit ? escapeHtml(existingStudent.dateOfBirth) : '2018-01-01'}"
             class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none"
           />
         </div>
@@ -347,7 +350,7 @@ export const StudentsView = {
             name="parentPhone" 
             required 
             placeholder="e.g. +252 63 411 2233" 
-            value="${isEdit ? existingStudent.parentPhone : ''}"
+            value="${isEdit ? escapeHtml(existingStudent.parentPhone) : ''}"
             class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none font-mono"
           />
         </div>
@@ -356,8 +359,8 @@ export const StudentsView = {
           <label class="block font-semibold text-slate-700 mb-1">6. ${I18n.t('students.classLabel', 'Class')} <span class="text-rose-500">*</span></label>
           <select name="classId" required class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none">
             ${classes.map(c => `
-              <option value="${c.id}" ${isEdit && existingStudent.classId === c.id ? 'selected' : ''}>
-                ${c.name} (${c.academicYear})
+              <option value="${escapeHtml(c.id)}" ${isEdit && existingStudent.classId === c.id ? 'selected' : ''}>
+                ${escapeHtml(c.name)} (${escapeHtml(c.academicYear)})
               </option>
             `).join('')}
           </select>
@@ -369,7 +372,7 @@ export const StudentsView = {
             type="date" 
             name="registrationDate" 
             required 
-            value="${isEdit ? existingStudent.registrationDate : today}"
+            value="${escapeHtml(isEdit ? existingStudent.registrationDate : today)}"
             class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none"
           />
         </div>
@@ -385,18 +388,9 @@ export const StudentsView = {
       </form>
     `;
 
-    Components.openModal(content, isEdit ? `${I18n.t('common.edit', 'Edit')}: ${existingStudent.fullName}` : I18n.t('students.addStudent', 'New Student Registration'), { maxWidth: 'max-w-lg' });
+    Components.openModal(content, isEdit ? `${I18n.t('common.edit', 'Edit')}: ${escapeHtml(existingStudent.fullName)}` : I18n.t('students.addStudent', 'New Student Registration'), { maxWidth: 'max-w-lg' });
 
     document.getElementById('modal-cancel').addEventListener('click', () => Components.closeModal());
-
-    if (!isEdit && API.hasToken()) {
-      API.students.nextId().then(result => {
-        const idInput = document.querySelector('#student-form [name="id"]');
-        if (idInput && result.nextId) idInput.value = result.nextId;
-      }).catch(error => {
-        console.warn('Could not retrieve the next student admission number:', error);
-      });
-    }
 
     document.getElementById('student-form').addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -406,7 +400,6 @@ export const StudentsView = {
       const formData = new FormData(form);
 
       const studentPayload = {
-        id: formData.get('id'),
         fullName: formData.get('fullName'),
         gender: formData.get('gender'),
         dateOfBirth: formData.get('dateOfBirth'),
@@ -421,17 +414,31 @@ export const StudentsView = {
       }
       try {
         if (isEdit) {
-          Data.updateStudent(existingStudent.id, studentPayload);
-          Components.showToast(`Updated student ${studentPayload.fullName}.`, 'success');
+          const updatedStudent = await Data.updateStudent(existingStudent.id, studentPayload);
+          Components.showToast(`Updated student ${updatedStudent.fullName}.`, 'success');
         } else {
-          await Data.addStudent(studentPayload);
-          Components.showToast(`Registered student ${studentPayload.fullName}.`, 'success');
+          const savedStudent = await Data.addStudent(studentPayload);
+          Components.showToast(
+            `Registered student ${savedStudent.fullName} (${savedStudent.admissionNumber}).`,
+            'success'
+          );
         }
 
         Components.closeModal();
         this.render(parentContainer);
       } catch (error) {
-        Components.showToast(`Student registration failed: ${error.message || 'The backend could not save this record.'}`, 'error', 6000);
+        console.error('Student save error:', error);
+        let errorMsg = error?.data?.detail || error?.message || 'Failed to save student record.';
+        if (error?.data && typeof error.data === 'object' && !error?.data?.detail) {
+          const parts = [];
+          for (const [k, v] of Object.entries(error.data)) {
+            const val = Array.isArray(v) ? v.join(', ') : (typeof v === 'object' ? JSON.stringify(v) : v);
+            parts.push(`${k}: ${val}`);
+          }
+          if (parts.length > 0) errorMsg = parts.join(' | ');
+        }
+        Components.showToast(`Student save failed: ${errorMsg}`, 'error', 6000);
+      } finally {
         if (submitButton) {
           submitButton.disabled = false;
           submitButton.innerHTML = originalButtonText;
@@ -516,8 +523,8 @@ export const StudentsView = {
             ${Components.getLogoHtml('w-12 h-12')}
             <div>
               <span class="text-[10px] font-bold uppercase tracking-wider text-amber-600 block">MADARASATUL AL-IMAAM</span>
-              <h2 class="text-base font-bold text-slate-900">${student.fullName}</h2>
-              <p class="text-xs text-slate-500 font-mono">ID: ${student.admissionNumber || student.id} · ${currentClass ? currentClass.name : 'Unassigned'} · ${student.registrationDate}</p>
+              <h2 class="text-base font-bold text-slate-900">${escapeHtml(student.fullName)}</h2>
+              <p class="text-xs text-slate-500 font-mono">ID: ${escapeHtml(student.admissionNumber || student.id)} · ${escapeHtml(currentClass ? currentClass.name : 'Unassigned')} · ${escapeHtml(student.registrationDate)}</p>
             </div>
           </div>
           <span class="inline-block px-2.5 py-1 text-xs font-semibold rounded-md ${student.gender === 'Female' ? 'bg-rose-50 text-rose-700 border border-rose-200' : 'bg-blue-50 text-blue-700 border border-blue-200'}">
@@ -541,15 +548,15 @@ export const StudentsView = {
           <div class="grid grid-cols-2 gap-4 text-xs">
             <div class="p-3 bg-slate-50 rounded-lg border border-slate-200">
               <span class="text-slate-400 block text-[11px]">${I18n.t('students.dob', 'Date of Birth')}</span>
-              <p class="font-semibold text-slate-900 mt-0.5 tabular-nums">${student.dateOfBirth}</p>
+              <p class="font-semibold text-slate-900 mt-0.5 tabular-nums">${escapeHtml(student.dateOfBirth)}</p>
             </div>
             <div class="p-3 bg-slate-50 rounded-lg border border-slate-200">
               <span class="text-slate-400 block text-[11px]">${I18n.t('students.parentPhone', 'Parent Phone Number')}</span>
-              <p class="font-semibold text-slate-900 mt-0.5 font-mono">${student.parentPhone}</p>
+              <p class="font-semibold text-slate-900 mt-0.5 font-mono">${escapeHtml(student.parentPhone)}</p>
             </div>
             <div class="p-3 bg-slate-50 rounded-lg border border-slate-200">
               <span class="text-slate-400 block text-[11px]">${I18n.t('students.classLabel', 'Enrolled Class')}</span>
-              <p class="font-semibold text-slate-900 mt-0.5">${currentClass ? currentClass.name : 'None'}</p>
+              <p class="font-semibold text-slate-900 mt-0.5">${escapeHtml(currentClass ? currentClass.name : 'None')}</p>
             </div>
             <div class="p-3 bg-slate-50 rounded-lg border border-slate-200">
               <span class="text-slate-400 block text-[11px]">${I18n.t('students.tabAttendance', 'Attendance Rate')}</span>
@@ -587,17 +594,17 @@ export const StudentsView = {
               <tbody class="divide-y divide-slate-100">
                 ${attendanceRecords.length > 0 ? attendanceRecords.map(att => `
                   <tr>
-                    <td class="py-2 px-3 tabular-nums font-mono">${att.date}</td>
+                    <td class="py-2 px-3 tabular-nums font-mono">${escapeHtml(att.date)}</td>
                     <td class="py-2 px-3">
                       <span class="px-2 py-0.5 rounded text-[10px] font-medium ${
                         att.status === 'Present' ? 'bg-emerald-50 text-emerald-700' :
                         att.status === 'Excused' ? 'bg-amber-50 text-amber-700' :
                         'bg-rose-50 text-rose-700'
                       }">
-                        ${I18n.t(`attendance.${att.status.toLowerCase()}`, att.status)}
+                        ${escapeHtml(I18n.t(`attendance.${att.status.toLowerCase()}`, att.status))}
                       </span>
                     </td>
-                    <td class="py-2 px-3 text-slate-500">${att.excusedReason || '-'}</td>
+                    <td class="py-2 px-3 text-slate-500">${escapeHtml(att.excusedReason || '-')}</td>
                   </tr>
                 `).join('') : `
                   <tr><td colspan="3" class="py-4 text-center text-slate-400">No attendance logs found</td></tr>
@@ -612,14 +619,14 @@ export const StudentsView = {
           ${studentExams.length > 0 ? studentExams.map(ex => `
             <div class="border border-slate-200 rounded-lg p-3 bg-slate-50/50 space-y-2">
               <div class="flex items-center justify-between text-xs">
-                <span class="font-bold text-slate-900">${ex.examType} (${ex.term})</span>
-                <span class="text-slate-500 font-mono">${ex.academicYear}</span>
+                <span class="font-bold text-slate-900">${escapeHtml(ex.examType)} (${escapeHtml(ex.term)})</span>
+                <span class="text-slate-500 font-mono">${escapeHtml(ex.academicYear)}</span>
               </div>
               ${ex.teacherScores ? `
                 <div class="space-y-1.5 pt-1">
                   ${ex.teacherScores.map(ts => `
                     <div class="flex items-center justify-between bg-white p-2 rounded border border-slate-200 text-xs">
-                      <span class="font-semibold text-slate-800">${ts.subjectName} <span class="text-[10px] text-slate-400 font-normal">(Max: ${ts.maxMarks})</span></span>
+                      <span class="font-semibold text-slate-800">${escapeHtml(ts.subjectName)} <span class="text-[10px] text-slate-400 font-normal">(Max: ${ts.maxMarks})</span></span>
                       <span class="font-bold text-blue-600 tabular-nums">${ts.score} pts</span>
                     </div>
                   `).join('')}
@@ -651,10 +658,10 @@ export const StudentsView = {
               <tbody class="divide-y divide-slate-100">
                 ${payments.length > 0 ? payments.map(pay => `
                   <tr>
-                    <td class="py-2 px-3 tabular-nums">${pay.paymentDate}</td>
-                    <td class="py-2 px-3 font-medium">${pay.feeCategory}</td>
-                    <td class="py-2 px-3"><span class="px-1.5 py-0.5 rounded bg-slate-100 text-[11px] font-mono">${pay.paymentMethod}</span></td>
-                    <td class="py-2 px-3 text-right font-bold text-emerald-600 tabular-nums">${currency}${pay.amountPaid.toFixed(2)}</td>
+                    <td class="py-2 px-3 tabular-nums">${escapeHtml(pay.paymentDate)}</td>
+                    <td class="py-2 px-3 font-medium">${escapeHtml(pay.feeCategory)}</td>
+                    <td class="py-2 px-3"><span class="px-1.5 py-0.5 rounded bg-slate-100 text-[11px] font-mono">${escapeHtml(pay.paymentMethod)}</span></td>
+                    <td class="py-2 px-3 text-right font-bold text-emerald-600 tabular-nums">${escapeHtml(currency)}${pay.amountPaid.toFixed(2)}</td>
                   </tr>
                 `).join('') : `
                   <tr><td colspan="4" class="py-4 text-center text-slate-400">No payment records found</td></tr>
@@ -683,10 +690,10 @@ export const StudentsView = {
                     const newC = classes.find(c => c.id === p.newClassId);
                     return `
                       <tr>
-                        <td class="py-2 px-3 font-mono">${p.academicYear}</td>
-                        <td class="py-2 px-3 text-slate-500">${prevC ? prevC.name : p.previousClassId}</td>
-                        <td class="py-2 px-3 font-semibold text-emerald-600">${newC ? newC.name : p.newClassId}</td>
-                        <td class="py-2 px-3 tabular-nums">${p.promotedDate}</td>
+                        <td class="py-2 px-3 font-mono">${escapeHtml(p.academicYear)}</td>
+                        <td class="py-2 px-3 text-slate-500">${escapeHtml(prevC ? prevC.name : p.previousClassId)}</td>
+                        <td class="py-2 px-3 font-semibold text-emerald-600">${escapeHtml(newC ? newC.name : p.newClassId)}</td>
+                        <td class="py-2 px-3 tabular-nums">${escapeHtml(p.promotedDate)}</td>
                       </tr>
                     `;
                   }).join('')}
@@ -740,20 +747,21 @@ export const StudentsView = {
       I18n.t('students.regDate', 'Registration Date')
     ];
 
+    const csvCell = (val) => `"${neutralizeSpreadsheetFormula(val ?? '').replace(/"/g, '""')}"`;
     const rows = students.map(s => {
       const cls = classes.find(c => c.id === s.classId);
       return [
-        `"${s.admissionNumber || s.id}"`,
-        `"${s.fullName.replace(/"/g, '""')}"`,
-        `"${s.gender}"`,
-        `"${s.dateOfBirth}"`,
-        `"${s.parentPhone}"`,
-        `"${cls ? cls.name : ''}"`,
-        `"${s.registrationDate}"`
+        csvCell(s.admissionNumber || s.id),
+        csvCell(s.fullName || ''),
+        csvCell(s.gender || ''),
+        csvCell(s.dateOfBirth || ''),
+        csvCell(s.parentPhone || ''),
+        csvCell(cls ? cls.name : ''),
+        csvCell(s.registrationDate || '')
       ];
     });
 
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
+    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.map(csvCell).join(','), ...rows.map(r => r.join(','))].join('\n');
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);

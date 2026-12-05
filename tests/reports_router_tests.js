@@ -140,6 +140,7 @@ async function runTests() {
 
   // Exercise the report page's actual CSV button handler and production serializer.
   Storage.init();
+  Storage.resetToSeed({ allowDemoSeed: true });
   const captured = {};
   const realExportToCSV = Components.exportToCSV.bind(Components);
   Components.exportToCSV = (...args) => {

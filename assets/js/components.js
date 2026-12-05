@@ -9,6 +9,183 @@ import autoTable from 'jspdf-autotable';
 
 export const OFFICIAL_LOGO_SRC = '/assets/aistudio/image_6159b039.png';
 
+/**
+ * Escapes unsafe characters for safe dynamic HTML text and quoted attribute interpolation.
+ */
+export function escapeHtml(val) {
+  if (val === null || val === undefined) return '';
+  let str;
+  try {
+    str = String(val);
+  } catch {
+    str = '';
+  }
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+const TRUSTED_HTML_STORE = new WeakMap();
+const SAME_ORIGIN_BASE = 'https://alimaama.invalid';
+const FORMULA_TRIGGER_RE = /^[\s\u0000-\u001F\u007F]*[=+\-@]|^[\t\r\n]/;
+
+/**
+ * Neutralizes spreadsheet formula injection (CWE-1236) for exported CSV/XLSX text cells.
+ * Prefixes text values with a single quote (') when the first non-whitespace/non-control
+ * character is =, +, -, or @, or when the value begins with a tab/CR/LF control character.
+ */
+export function neutralizeSpreadsheetFormula(text) {
+  if (text === null || text === undefined) return '';
+  const str = String(text);
+  if (!str) return '';
+  return FORMULA_TRIGGER_RE.test(str) ? `'${str}` : str;
+}
+
+const HTML_ENTITY_MAP = {
+  '&amp;': '&',
+  '&lt;': '<',
+  '&gt;': '>',
+  '&quot;': '"',
+  '&#39;': "'",
+  '&#x27;': "'",
+  '&apos;': "'",
+  '&nbsp;': ' ',
+  '&mdash;': '—',
+  '&ndash;': '–',
+};
+
+function decodeHtmlEntities(str) {
+  return String(str).replace(
+    /&(?:amp|lt|gt|quot|apos|nbsp|mdash|ndash|#39|#x27|#(\d+)|#x([0-9a-fA-F]+));/g,
+    (match, dec, hex) => {
+      if (dec) {
+        const code = parseInt(dec, 10);
+        return Number.isFinite(code) && code > 0 && code <= 0x10FFFF ? String.fromCodePoint(code) : match;
+      }
+      if (hex) {
+        const code = parseInt(hex, 16);
+        return Number.isFinite(code) && code > 0 && code <= 0x10FFFF ? String.fromCodePoint(code) : match;
+      }
+      return HTML_ENTITY_MAP[match] ?? match;
+    }
+  );
+}
+
+/**
+ * Tagged template literal builder for internally trusted static HTML fragments.
+ * Rejects direct string/array calls so arbitrary user data cannot be marked trusted.
+ * Every interpolated value is automatically HTML-escaped unless it is already a
+ * genuine module-private WeakMap-verified trusted HTML token.
+ */
+export function trustedHtml(strings, ...values) {
+  if (
+    !Array.isArray(strings) ||
+    !Object.isFrozen(strings) ||
+    !Array.isArray(strings.raw) ||
+    !Object.isFrozen(strings.raw)
+  ) {
+    throw new TypeError('trustedHtml must be invoked as a tagged template literal.');
+  }
+  let html = '';
+  for (let i = 0; i < strings.length; i++) {
+    html += strings[i];
+    if (i < values.length) {
+      const val = values[i];
+      html += isTrustedHtml(val) ? TRUSTED_HTML_STORE.get(val) : escapeHtml(val);
+    }
+  }
+  const token = Object.freeze(Object.create(null));
+  TRUSTED_HTML_STORE.set(token, html);
+  return token;
+}
+
+/**
+ * Returns true strictly for objects minted by this module's trustedHtml tagged template.
+ * Unforgeable by strings, plain objects, or JSON-deserialized payloads.
+ */
+export function isTrustedHtml(val) {
+  return Boolean(val && typeof val === 'object' && TRUSTED_HTML_STORE.has(val));
+}
+
+/**
+ * Renders a genuine trustedHtml token as raw HTML; safely HTML-escapes all other values.
+ */
+export function renderSafeHtml(val) {
+  return isTrustedHtml(val) ? TRUSTED_HTML_STORE.get(val) : escapeHtml(val);
+}
+
+/**
+ * Validates URLs for safe href/src attribute usage using strict protocol allowlisting
+ * and WHATWG URL normalization. Rejects backslashes, control characters, quotes,
+ * protocol-relative URLs, and unapproved schemes (javascript:, vbscript:, data:, ftp:, etc.).
+ */
+export function sanitizeUrl(url, allowedProtocols = ['http:', 'https:', 'mailto:', 'tel:']) {
+  if (typeof url !== 'string') return '#';
+  const raw = url.trim();
+  if (!raw || /[\u0000-\u001F\u007F]/.test(raw) || raw.includes('\\') || /[<>"'`]/.test(raw)) {
+    return '#';
+  }
+
+  // Allow safe internal hash routes
+  if (raw.startsWith('#')) {
+    return /^#[A-Za-z0-9_\-\/?=&.%]*$/.test(raw) ? raw : '#';
+  }
+
+  // Allow strictly same-origin relative paths (reject //, whitespace, and origin escapes)
+  if (raw.startsWith('/')) {
+    if (raw.startsWith('//') || /\s/.test(raw)) return '#';
+    try {
+      const normalized = new URL(raw, SAME_ORIGIN_BASE);
+      if (normalized.origin !== SAME_ORIGIN_BASE) return '#';
+      return `${normalized.pathname}${normalized.search}${normalized.hash}`;
+    } catch {
+      return '#';
+    }
+  }
+
+  const normalizedAllowed = Array.isArray(allowedProtocols)
+    ? allowedProtocols.map((p) => String(p).toLowerCase())
+    : [];
+
+  try {
+    const parsed = new URL(raw);
+    const proto = parsed.protocol.toLowerCase();
+    if (!normalizedAllowed.includes(proto)) {
+      return '#';
+    }
+    if (proto === 'tel:') {
+      const telBody = raw.slice(4).replace(/\s+/g, '');
+      if (!/^[+0-9()\-.*#]+$/.test(telBody)) return '#';
+      return `tel:${telBody}`;
+    }
+    if (proto === 'mailto:') {
+      const mailBody = raw.slice(7).trim();
+      if (!/^[^\s<>"'`\\?]+@[^\s<>"'`\\?]+(\?[^\s<>"'`\\]*)?$/.test(mailBody)) return '#';
+      return `mailto:${mailBody}`;
+    }
+    if (/[<>"'`\s]/.test(parsed.href)) return '#';
+    return parsed.href;
+  } catch {
+    return '#';
+  }
+}
+
+function extractSpreadsheetText(val) {
+  if (val === null || val === undefined) return '';
+  if (typeof val === 'number') return Number.isFinite(val) ? String(val) : '';
+  if (typeof val === 'boolean') return String(val);
+  if (val instanceof Date) return Number.isNaN(val.getTime()) ? '' : val.toISOString();
+  if (isTrustedHtml(val)) {
+    const unwrapped = TRUSTED_HTML_STORE.get(val);
+    return decodeHtmlEntities(String(unwrapped).replace(/<[^>]*>/g, ''));
+  }
+  if (typeof val === 'object') return '';
+  return decodeHtmlEntities(String(val).replace(/<\/?[a-zA-Z][^>]*>/g, ''));
+}
+
 // Embedded Lucide SVG paths for 100% offline reliability
 const ICONS = {
   'layout-dashboard': '<rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/>',
@@ -41,6 +218,7 @@ const ICONS = {
   'chevron-down': '<polyline points="6 9 12 15 18 9"/>',
   'chevron-right': '<polyline points="9 18 15 12 9 6"/>',
   'calendar': '<rect width="18" height="18" x="3" y="4" rx="2" ry="2"/><line x1="16" x2="16" y1="2" y2="6"/><line x1="8" x2="8" y1="2" y2="6"/><line x1="3" x2="21" y1="10" y2="10"/>',
+  'calendar-range': '<rect width="18" height="18" x="3" y="4" rx="2"/><line x1="16" x2="16" y1="2" y2="6"/><line x1="8" x2="8" y1="2" y2="6"/><line x1="3" x2="21" y1="10" y2="10"/><path d="M17 14h-6"/><path d="M13 18H7"/><path d="M7 14h.01"/><path d="M17 18h.01"/>',
   'phone': '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>',
   'mail': '<rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>',
   'refresh-cw': '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
@@ -62,10 +240,21 @@ const ICONS = {
   'trending-down': '<polyline points="22 17 13.5 8.5 8.5 13.5 2 7"/><polyline points="16 17 22 17 22 11"/>',
   'arrow-up-right': '<path d="M7 7h10v10"/><path d="M7 17 17 7"/>',
   'arrow-down-left': '<path d="M17 7 7 17"/><path d="M17 17H7V7"/>',
-  'scroll-text': '<path d="M15 12h-5"/><path d="M15 8h-5"/><path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/>'
+  'scroll-text': '<path d="M15 12h-5"/><path d="M15 8h-5"/><path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/>',
+  'map-pin': '<path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/>',
+  'clock': '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+  'arrow-right': '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
+  'sparkles': '<path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/>',
+  'image': '<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',
+  'compass': '<circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>',
+  'bell': '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
+  'send': '<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>'
 };
 
 export const Components = {
+  escapeHtml(val) {
+    return escapeHtml(val);
+  },
   OFFICIAL_LOGO_SRC,
 
   // Renders exact unmodified official MADARASATUL AL-IMAAM logo
@@ -73,11 +262,18 @@ export const Components = {
     return `<img src="${OFFICIAL_LOGO_SRC}" alt="MADARASATUL AL-IMAAM Official Logo" referrerPolicy="no-referrer" class="${sizeClass} official-logo-img rounded-full border border-amber-400/80 p-0.5 shadow-xs shrink-0 ${extraClass}" />`;
   },
 
-  // Helper to strip HTML tags for clean Excel / PDF cell text
+  // Helper to strip HTML tags and safely decode entities for clean CSV / Excel / PDF plain text
   stripHtml(val) {
     if (val === null || val === undefined) return '';
     if (typeof val === 'number' || typeof val === 'boolean') return val;
-    return String(val).replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+    if (isTrustedHtml(val)) {
+      const unwrapped = TRUSTED_HTML_STORE.get(val);
+      return decodeHtmlEntities(String(unwrapped).replace(/<[^>]*>/g, '')).replace(/\s+/g, ' ').trim();
+    }
+    if (typeof val === 'object' && !(val instanceof Date)) {
+      return '';
+    }
+    return decodeHtmlEntities(String(val).replace(/<\/?[a-zA-Z][^>]*>/g, '')).replace(/\s+/g, ' ').trim();
   },
 
   // Real Excel (.xlsx) Workbook Export via SheetJS (preserves numbers & includes report title/period)
@@ -85,48 +281,51 @@ export const Components = {
     const wb = XLSX.utils.book_new();
     const aoa = [];
 
+    const sanitizeMetaText = (val) => neutralizeSpreadsheetFormula(extractSpreadsheetText(val));
+
     if (meta) {
       const inst = meta.institutionName || 'MADARASATUL AL-IMAAM';
       const sys = meta.systemName || 'AL-IMAAMA';
-      aoa.push([`${inst} — ${sys}`]);
-      if (meta.reportTitle) aoa.push([meta.reportTitle]);
+      aoa.push([sanitizeMetaText(`${inst} — ${sys}`)]);
+      if (meta.reportTitle) aoa.push([sanitizeMetaText(meta.reportTitle)]);
       const detailParts = [];
       if (meta.academicPeriod) detailParts.push(`Academic Period: ${meta.academicPeriod}`);
       if (meta.filterDescription) detailParts.push(`Scope: ${meta.filterDescription}`);
       if (meta.generatedDate) detailParts.push(`Generated: ${meta.generatedDate}`);
-      if (detailParts.length > 0) aoa.push([detailParts.join(' | ')]);
+      if (detailParts.length > 0) aoa.push([sanitizeMetaText(detailParts.join(' | '))]);
       aoa.push([]);
     }
 
-    const cleanHeaders = headers.map(h => this.stripHtml(typeof h === 'object' ? h.label : h));
+    const cleanHeaders = headers.map(h => sanitizeMetaText(typeof h === 'object' ? h.label : h));
     aoa.push(cleanHeaders);
 
     const normalizeCell = (cell) => {
       if (cell === null || cell === undefined) return '—';
-      if (typeof cell === 'number' && !isNaN(cell)) return cell;
-      const cleaned = this.stripHtml(cell);
-      return cleaned === '' ? '—' : cleaned;
+      if (typeof cell === 'number' && Number.isFinite(cell)) return cell;
+      if (cell instanceof Date && !Number.isNaN(cell.getTime())) return cell;
+      const cleaned = extractSpreadsheetText(cell);
+      return cleaned === '' ? '—' : neutralizeSpreadsheetFormula(cleaned);
     };
 
-    rows.forEach(row => {
-      aoa.push(row.map(normalizeCell));
-    });
+    const normalizedRows = rows.map(row => row.map(normalizeCell));
+    normalizedRows.forEach(row => aoa.push(row));
 
-    if (totalsRow && totalsRow.length > 0) {
-      aoa.push(totalsRow.map(normalizeCell));
+    const normalizedTotals = (totalsRow && totalsRow.length > 0) ? totalsRow.map(normalizeCell) : null;
+    if (normalizedTotals) {
+      aoa.push(normalizedTotals);
     }
 
     const ws = XLSX.utils.aoa_to_sheet(aoa);
     // Calculate clean readable column widths
     ws['!cols'] = cleanHeaders.map((h, colIdx) => {
       let maxLen = String(h).length;
-      rows.forEach(r => {
-        const val = r[colIdx] !== undefined && r[colIdx] !== null ? String(this.stripHtml(r[colIdx])) : '';
+      normalizedRows.forEach(r => {
+        const val = r[colIdx] instanceof Date ? r[colIdx].toISOString() : (r[colIdx] !== undefined && r[colIdx] !== null ? String(r[colIdx]) : '');
         if (val.length > maxLen) maxLen = val.length;
       });
-      if (totalsRow && totalsRow[colIdx] !== undefined && totalsRow[colIdx] !== null) {
-        const tLen = String(this.stripHtml(totalsRow[colIdx])).length;
-        if (tLen > maxLen) maxLen = tLen;
+      if (normalizedTotals && normalizedTotals[colIdx] !== undefined && normalizedTotals[colIdx] !== null) {
+        const tVal = normalizedTotals[colIdx] instanceof Date ? normalizedTotals[colIdx].toISOString() : String(normalizedTotals[colIdx]);
+        if (tVal.length > maxLen) maxLen = tVal.length;
       }
       return { wch: Math.min(Math.max(maxLen + 3, 12), 45) };
     });
@@ -142,7 +341,9 @@ export const Components = {
 
     const escapeCsv = (val) => {
       if (val === null || val === undefined) return '""';
-      let str = typeof val === 'number' ? String(val) : String(val).replace(/<[^>]*>/g, '').trim();
+      if (typeof val === 'number' && Number.isFinite(val)) return String(val);
+      if (val instanceof Date && !Number.isNaN(val.getTime())) return val.toISOString();
+      let str = neutralizeSpreadsheetFormula(extractSpreadsheetText(val));
       if (str.includes('"') || str.includes(',') || str.includes('\n') || str.includes('\r')) {
         str = `"${str.replace(/"/g, '""')}"`;
       }
@@ -427,7 +628,7 @@ export const Components = {
     try {
       let archiveData = null;
 
-      // In dev server, read live workspace files on disk; fallback to virtual bundle in production build
+      // In dev server, read live workspace files on disk only when explicitly authorized by server
       try {
         const resp = await fetch('/__api/project-archive-files.json', { cache: 'no-store' });
         const contentType = resp.headers.get('content-type') || '';
@@ -435,16 +636,12 @@ export const Components = {
           archiveData = await resp.json();
         }
       } catch {
-        // Ignore and fallback to bundled virtual module
-      }
-
-      if (!archiveData) {
-        const mod = await import('virtual:alimaama-project-files');
-        archiveData = mod && mod.default ? mod.default : mod;
+        // Dev server archive endpoint unavailable or disabled
       }
 
       if (!archiveData || !archiveData.textFiles || Object.keys(archiveData.textFiles).length === 0) {
-        throw new Error('No project source files could be collected.');
+        this.showToast('Project source archive download is disabled for institutional security.', 'warning', 4500);
+        return;
       }
 
       const { default: JSZip } = await import('jszip');
@@ -521,7 +718,8 @@ export const Components = {
   // SVG Icon generator
   icon(name, className = 'w-4 h-4', size = 20) {
     const content = ICONS[name] || ICONS['info'];
-    return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="${className}">${content}</svg>`;
+    const safeSize = Number.isFinite(Number(size)) ? Number(size) : 20;
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${safeSize}" height="${safeSize}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="${escapeHtml(className)}">${content}</svg>`;
   },
 
   // Toast Notification System
@@ -550,7 +748,7 @@ export const Components = {
     
     toast.innerHTML = `
       <div class="shrink-0">${this.icon(iconType, 'w-5 h-5')}</div>
-      <div class="flex-1 leading-snug">${message}</div>
+      <div class="flex-1 leading-snug">${escapeHtml(message)}</div>
       <button class="shrink-0 text-slate-400 hover:text-slate-600 transition-colors p-1" onclick="this.parentElement.remove()">
         ${this.icon('x', 'w-4 h-4')}
       </button>
@@ -574,13 +772,13 @@ export const Components = {
     modalBackdrop.id = 'active-modal-backdrop';
     modalBackdrop.className = 'modal-backdrop fixed inset-0 z-40 flex items-center justify-center p-4 overflow-y-auto';
 
-    const maxWidth = options.maxWidth || 'max-w-2xl';
+    const maxWidth = escapeHtml(options.maxWidth || 'max-w-2xl');
 
     modalBackdrop.innerHTML = `
       <div class="relative w-full ${maxWidth} bg-white rounded-xl shadow-xl border border-slate-200 overflow-hidden my-8" onclick="event.stopPropagation()">
         <!-- Header -->
         <div class="flex items-center justify-between px-6 py-4 border-b border-slate-200 bg-slate-50/50">
-          <h3 class="text-base font-semibold text-slate-900">${title}</h3>
+          <h3 class="text-base font-semibold text-slate-900">${escapeHtml(title)}</h3>
           <button id="modal-close-btn" class="text-slate-400 hover:text-slate-700 transition-colors p-1.5 rounded-lg hover:bg-slate-100">
             ${this.icon('x', 'w-5 h-5')}
           </button>
@@ -622,16 +820,19 @@ export const Components = {
   },
 
   // Confirmation Dialog
-  confirmDialog({ title, message, confirmText = 'Confirm', cancelText = 'Cancel', isDestructive = false, onConfirm }) {
+  confirmDialog({ title, message = '', messageHtml = null, confirmText = 'Confirm', cancelText = 'Cancel', isDestructive = false, onConfirm }) {
+    const safeBody = isTrustedHtml(messageHtml)
+      ? renderSafeHtml(messageHtml)
+      : escapeHtml(message !== '' ? message : (messageHtml ?? ''));
     const content = `
       <div class="space-y-4">
-        <p class="text-sm text-slate-600 leading-relaxed">${message}</p>
+        <p class="text-sm text-slate-600 leading-relaxed">${safeBody}</p>
         <div class="flex items-center justify-end gap-3 pt-4 border-t border-slate-100">
           <button id="confirm-cancel-btn" class="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors">
-            ${cancelText}
+            ${escapeHtml(cancelText)}
           </button>
           <button id="confirm-action-btn" class="px-4 py-2 text-xs font-medium text-white ${isDestructive ? 'bg-rose-600 hover:bg-rose-700' : 'bg-blue-600 hover:bg-blue-700'} rounded-lg transition-colors">
-            ${confirmText}
+            ${escapeHtml(confirmText)}
           </button>
         </div>
       </div>
@@ -653,8 +854,8 @@ export const Components = {
         <div class="mx-auto w-12 h-12 flex items-center justify-center rounded-xl bg-slate-100 text-slate-400 mb-3">
           ${this.icon('info', 'w-6 h-6')}
         </div>
-        <h4 class="text-sm font-semibold text-slate-900">${title}</h4>
-        <p class="text-xs text-slate-500 max-w-sm mx-auto mt-1 mb-4">${description}</p>
+        <h4 class="text-sm font-semibold text-slate-900">${escapeHtml(title)}</h4>
+        <p class="text-xs text-slate-500 max-w-sm mx-auto mt-1 mb-4">${escapeHtml(description)}</p>
         ${actionButtonHtml}
       </div>
     `;
@@ -662,7 +863,7 @@ export const Components = {
 
   // Printable Payment Receipt Modal
   showReceiptModal(payment, student, classObj, settings) {
-    const currency = settings.currencySymbol || '$';
+    const currency = escapeHtml(settings.currencySymbol || '$');
     const content = `
       <div class="space-y-6 printable-area bg-white p-3 border-t-4 border-t-blue-900 rounded-lg">
         <div class="flex items-start justify-between border-b-2 pb-4 border-blue-900">
@@ -670,28 +871,28 @@ export const Components = {
             ${this.getLogoHtml('w-14 h-14')}
             <div>
               <span class="text-[10px] font-bold uppercase tracking-wider text-amber-600 block">AL-IMAAMA · Official School System</span>
-              <h2 class="text-base font-extrabold text-blue-900 tracking-tight">${settings.institutionName || 'MADARASATUL AL-IMAAM'}</h2>
-              <p class="text-xs text-slate-500">${settings.address || 'Hargeisa, Somaliland'} · Tel: ${settings.contactPhone || '063-4129440'}</p>
+              <h2 class="text-base font-extrabold text-blue-900 tracking-tight">${escapeHtml(settings.institutionName || 'MADARASATUL AL-IMAAM')}</h2>
+              <p class="text-xs text-slate-500">${escapeHtml(settings.address || 'Hargeisa, Somaliland')} · Tel: ${escapeHtml(settings.contactPhone || '063-4129440')}</p>
             </div>
           </div>
           <div class="text-right">
             <span class="inline-block px-2.5 py-1 text-[11px] font-bold bg-blue-900 text-amber-300 border border-amber-400/50 rounded-md tracking-wide">OFFICIAL RECEIPT</span>
-            <p class="text-xs text-slate-500 mt-1.5 font-mono font-semibold">${payment.transactionRef}</p>
+            <p class="text-xs text-slate-500 mt-1.5 font-mono font-semibold">${escapeHtml(payment.transactionRef)}</p>
           </div>
         </div>
 
         <div class="grid grid-cols-2 gap-4 text-xs bg-slate-50 p-4 rounded-lg border border-slate-200">
           <div>
             <span class="text-slate-400 uppercase tracking-wider text-[10px] font-semibold block">Student Details</span>
-            <p class="font-bold text-slate-900 mt-0.5">${student.fullName}</p>
-            <p class="text-slate-500">ID: ${student.id} · Class: ${classObj ? classObj.name : 'N/A'}</p>
-            <p class="text-slate-500">Parent Phone: ${student.parentPhone}</p>
+            <p class="font-bold text-slate-900 mt-0.5">${escapeHtml(student.fullName)}</p>
+            <p class="text-slate-500">Student ID: ${escapeHtml(student.admissionNumber || '—')} · Class: ${escapeHtml(classObj ? classObj.name : 'N/A')}</p>
+            <p class="text-slate-500">Parent Phone: ${escapeHtml(student.parentPhone)}</p>
           </div>
           <div>
             <span class="text-slate-400 uppercase tracking-wider text-[10px] font-semibold block">Payment Information</span>
-            <p class="font-bold text-slate-900 mt-0.5">Date: ${payment.paymentDate}</p>
-            <p class="text-slate-500">Fee Category: <span class="font-medium text-slate-800">${payment.feeCategory}</span></p>
-            <p class="text-slate-500">Method: <span class="font-medium text-slate-800">${payment.paymentMethod}</span></p>
+            <p class="font-bold text-slate-900 mt-0.5">Date: ${escapeHtml(payment.paymentDate)}</p>
+            <p class="text-slate-500">Fee Category: <span class="font-medium text-slate-800">${escapeHtml(payment.feeCategory)}</span></p>
+            <p class="text-slate-500">Method: <span class="font-medium text-slate-800">${escapeHtml(payment.paymentMethod)}</span></p>
           </div>
         </div>
 
@@ -706,8 +907,8 @@ export const Components = {
           </thead>
           <tbody class="divide-y divide-slate-100">
             <tr>
-              <td class="py-3 px-3 font-medium text-slate-900">${payment.feeCategory} - Tuition Obligation</td>
-              <td class="py-3 px-3 text-right text-slate-500">${payment.month}</td>
+              <td class="py-3 px-3 font-medium text-slate-900">${escapeHtml(payment.feeCategory)} - Tuition Obligation</td>
+              <td class="py-3 px-3 text-right text-slate-500">${escapeHtml(payment.month)}</td>
               <td class="py-3 px-3 text-right tabular-nums text-slate-600">${currency}${payment.amountDue.toFixed(2)}</td>
               <td class="py-3 px-3 text-right tabular-nums font-bold text-emerald-700">${currency}${payment.amountPaid.toFixed(2)}</td>
             </tr>
@@ -723,8 +924,8 @@ export const Components = {
         </table>
 
         <div class="flex items-center justify-between text-[11px] text-slate-400 pt-3 border-t border-slate-200">
-          <span>Processed by: ${payment.recordedBy}</span>
-          <span>${settings.institutionName || 'MADARASATUL AL-IMAAM'} · ${new Date().toLocaleDateString()}</span>
+          <span>Processed by: ${escapeHtml(payment.recordedBy || 'System')}</span>
+          <span>${escapeHtml(settings.institutionName || 'MADARASATUL AL-IMAAM')} · ${escapeHtml(new Date().toLocaleDateString())}</span>
         </div>
 
         <div class="flex items-center justify-end gap-2.5 pt-2 no-print">

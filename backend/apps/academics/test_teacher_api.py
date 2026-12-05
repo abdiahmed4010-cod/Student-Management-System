@@ -164,3 +164,75 @@ class TeacherAPITests(APITestCase):
         deleted = self.client.delete(detail_url)
         self.assertEqual(deleted.status_code, status.HTTP_204_NO_CONTENT)
         self.assertFalse(Teacher.objects.filter(pk=created.data["id"]).exists())
+
+    def test_teacher_code_sequential_immutable_and_non_reused(self):
+        self.client.force_authenticate(user=self.admin)
+
+        t1 = self.client.post(
+            "/api/v1/teachers/",
+            {
+                "full_name": "Teacher One",
+                "email": "code.one@example.com",
+                "phone": "+252634400001",
+                "joined_date": "2026-09-01",
+            },
+            format="json",
+        )
+        self.assertEqual(t1.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(t1.data["teacher_code"], "TCH-2026-001")
+        self.assertEqual(t1.data["teacherCode"], "TCH-2026-001")
+
+        t2 = self.client.post(
+            "/api/v1/teachers/",
+            {
+                "full_name": "Teacher Two",
+                "email": "code.two@example.com",
+                "phone": "+252634400002",
+                "joined_date": "2026-09-02",
+            },
+            format="json",
+        )
+        self.assertEqual(t2.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(t2.data["teacher_code"], "TCH-2026-002")
+
+        # Updating t1 (even attempting to pass teacher_code) preserves TCH-2026-001
+        upd = self.client.patch(
+            f"/api/v1/teachers/{t1.data['id']}/",
+            {"full_name": "Teacher One Edited", "teacher_code": "TCH-2026-999"},
+            format="json",
+        )
+        self.assertEqual(upd.status_code, status.HTTP_200_OK)
+        self.assertEqual(upd.data["teacher_code"], "TCH-2026-001")
+
+        # Deleting t2 must not cause code reuse
+        self.assertEqual(
+            self.client.delete(f"/api/v1/teachers/{t2.data['id']}/").status_code,
+            status.HTTP_204_NO_CONTENT,
+        )
+
+        t3 = self.client.post(
+            "/api/v1/teachers/",
+            {
+                "full_name": "Teacher Three",
+                "email": "code.three@example.com",
+                "phone": "+252634400003",
+                "joined_date": "2026-09-03",
+            },
+            format="json",
+        )
+        self.assertEqual(t3.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(t3.data["teacher_code"], "TCH-2026-003")
+
+        # Different registration year starts at 001 for that year
+        t2027 = self.client.post(
+            "/api/v1/teachers/",
+            {
+                "full_name": "Teacher 2027",
+                "email": "code.2027@example.com",
+                "phone": "+252634400004",
+                "joined_date": "2027-01-15",
+            },
+            format="json",
+        )
+        self.assertEqual(t2027.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(t2027.data["teacher_code"], "TCH-2027-001")

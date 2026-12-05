@@ -59,7 +59,7 @@ class AcademicsModelsTests(TestCase):
             teacher=self.teacher,
         )
         self.assertEqual(user.teacher_id, self.teacher.id)
-        self.assertIn(user, self.teacher.user_accounts.all())
+        self.assertEqual(self.teacher.user_account, user)
 
         # Deleting Teacher sets User.teacher to NULL (ON DELETE SET NULL) and Classroom.teacher to NULL
         self.teacher.delete()
@@ -145,3 +145,102 @@ class AcademicsModelsTests(TestCase):
                     code="ZERO01",
                     max_marks=0,
                 )
+
+
+class ClassroomAPITests(TestCase):
+    def setUp(self):
+        from rest_framework.test import APIClient
+        self.client = APIClient()
+        self.admin = User.objects.create_superuser(
+            email="admin.classes@studently.edu",
+            password="StrongPassword123!",
+            full_name="Class Admin",
+            role="ADMIN",
+        )
+        self.client.force_authenticate(user=self.admin)
+        self.teacher = Teacher.objects.create(
+            full_name="Teacher Omar",
+            email="omar@studently.edu",
+            phone="063-445566",
+            joined_date=datetime.date(2025, 1, 1),
+        )
+
+    def test_create_class_with_camel_case_and_teacher_mapping(self):
+        payload = {
+            "name": "Grade 5",
+            "section": "A",
+            "room": "Room 501",
+            "capacity": 30,
+            "academicYear": "2026-2027",
+            "teacherId": str(self.teacher.id),
+        }
+        res = self.client.post("/api/v1/classes/", payload, format="json")
+        self.assertEqual(res.status_code, 201)
+        self.assertEqual(res.data["name"], "Grade 5")
+        self.assertEqual(res.data["academicYear"], "2026-2027")
+        self.assertEqual(res.data["teacherId"], str(self.teacher.id))
+
+        # Verify in DB
+        cls = Classroom.objects.get(name="Grade 5")
+        self.assertEqual(cls.section, "A")
+        self.assertEqual(cls.room, "Room 501")
+        self.assertEqual(cls.capacity, 30)
+        self.assertEqual(cls.academic_year, "2026-2027")
+        self.assertEqual(cls.teacher, self.teacher)
+
+    def test_update_class_with_patch(self):
+        cls = Classroom.objects.create(
+            name="Grade 6",
+            section="A",
+            room="Room 601",
+            capacity=25,
+            academic_year="2026-2027",
+        )
+        update_payload = {
+            "name": "Grade 6 Updated",
+            "room": "Room 602",
+            "capacity": 35,
+            "teacherId": str(self.teacher.id),
+        }
+        res = self.client.patch(f"/api/v1/classes/{cls.id}/", update_payload, format="json")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.data["name"], "Grade 6 Updated")
+        self.assertEqual(res.data["room"], "Room 602")
+        self.assertEqual(res.data["capacity"], 35)
+        self.assertEqual(res.data["teacherId"], str(self.teacher.id))
+
+        cls.refresh_from_db()
+        self.assertEqual(cls.name, "Grade 6 Updated")
+        self.assertEqual(cls.room, "Room 602")
+        self.assertEqual(cls.capacity, 35)
+        self.assertEqual(cls.teacher, self.teacher)
+
+    def test_create_class_unassigned_teacher_empty_string(self):
+        payload = {
+            "name": "Grade 7",
+            "section": "A",
+            "room": "Room 701",
+            "capacity": 20,
+            "academicYear": "2026-2027",
+            "teacherId": "",
+        }
+        res = self.client.post("/api/v1/classes/", payload, format="json")
+        self.assertEqual(res.status_code, 201)
+        self.assertIsNone(res.data["teacherId"])
+
+        cls = Classroom.objects.get(name="Grade 7")
+        self.assertIsNone(cls.teacher)
+
+    def test_create_class_duplicate_unique_constraint_fails(self):
+        Classroom.objects.create(
+            name="Grade 8",
+            section="A",
+            academic_year="2026-2027",
+        )
+        payload = {
+            "name": "Grade 8",
+            "section": "A",
+            "academicYear": "2026-2027",
+        }
+        res = self.client.post("/api/v1/classes/", payload, format="json")
+        self.assertEqual(res.status_code, 400)

@@ -16,11 +16,13 @@ from apps.finances.models import (
     FeeStructure,
     Income,
     InvoiceItem,
+    MonthlyFeeStructure,
     StudentInvoice,
     StudentPayment,
 )
 from apps.finances.services import (
     generate_student_invoice,
+    create_monthly_fee_structure,
     process_payment,
     refund_payment,
     reverse_payment,
@@ -31,6 +33,43 @@ from apps.students.models import Student
 # =========================================================================
 # Fee Structure Serializers
 # =========================================================================
+
+
+class MonthlyFeeStructureSerializer(serializers.ModelSerializer):
+    class_name = serializers.ReadOnlyField(source="classroom.name")
+    monthly_fee = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=Decimal("0.01"))
+    monthly_total = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
+
+    class Meta:
+        model = MonthlyFeeStructure
+        fields = [
+            "id", "classroom", "class_name", "academic_year", "effective_from",
+            "effective_to", "monthly_fee", "monthly_total",
+            "currency", "is_active", "created_at",
+        ]
+        read_only_fields = ["id", "effective_to", "created_at"]
+
+    def create(self, validated_data):
+        request = self.context.get("request")
+        return create_monthly_fee_structure(
+            **validated_data,
+            created_by=request.user if request else None,
+        )
+
+    def update(self, instance, validated_data):
+        # Fee definitions are versioned: edits create a new future-effective snapshot.
+        values = {
+            "classroom": validated_data.get("classroom", instance.classroom),
+            "academic_year": validated_data.get("academic_year", instance.academic_year),
+            "effective_from": validated_data.get("effective_from", instance.effective_from),
+            "monthly_fee": validated_data.get("monthly_fee", instance.monthly_fee),
+            "currency": validated_data.get("currency", instance.currency),
+        }
+        request = self.context.get("request")
+        return create_monthly_fee_structure(
+            **values,
+            created_by=request.user if request else None,
+        )
 
 
 class FeeStructureSerializer(serializers.ModelSerializer):

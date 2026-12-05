@@ -8,7 +8,7 @@
 import { Data } from './data.js';
 import { Auth } from './auth.js';
 import { Permissions } from './permissions.js';
-import { Components } from './components.js';
+import { Components, escapeHtml } from './components.js';
 import { I18n } from './i18n.js';
 import { StudentsView } from './students.js';
 import { TeachersView } from './teachers.js';
@@ -18,36 +18,159 @@ import { ExaminationsView } from './examinations.js';
 import { API } from './api.js';
 
 let teacherStudentSearchQuery = '';
+let activeRenderSequence = 0;
+
+function formatCurrencyValue(value) {
+  const num = Number(value);
+  return Number.isFinite(num) ? num.toFixed(2) : '0.00';
+}
+
+function hasMetricValue(metrics, key) {
+  return Boolean(
+    metrics &&
+    Object.prototype.hasOwnProperty.call(metrics, key) &&
+    metrics[key] !== undefined &&
+    metrics[key] !== null
+  );
+}
+
+function isFinanceModuleAuthorized(user, metrics, moduleName, requiredKeys = []) {
+  if (!Permissions.isAdmin(user)) return false;
+  if (!Permissions.hasPermission(user, moduleName, 'view')) return false;
+  if (metrics && metrics.financialPermissions && typeof metrics.financialPermissions === 'object') {
+    if (metrics.financialPermissions[moduleName] !== true) return false;
+  }
+  return requiredKeys.every(key => hasMetricValue(metrics, key));
+}
 
 export const DashboardView = {
   render(container) {
     const user = Auth.getCurrentUser();
-    container.innerHTML = '<div class="p-8 text-sm text-slate-500">Loading dashboard metrics…</div>';
+    const renderSeq = ++activeRenderSequence;
+    const expectedUserId = user?.id ?? null;
+    const expectedRole = user?.role ?? null;
+
+    container.innerHTML = '<div data-dashboard-state="loading" class="p-8 text-sm text-slate-500">Loading dashboard metrics…</div>';
     API.dashboard.metrics().then(metrics => {
+      if (renderSeq !== activeRenderSequence) return;
       if (window.location.hash && !window.location.hash.startsWith('#dashboard')) return;
-      if (Permissions.isAdmin(user)) this.renderAdminDashboard(container, user, metrics);
-      else this.renderTeacherDashboard(container, user, metrics);
+      const latestUser = Auth.getCurrentUser();
+      if (!latestUser || latestUser.id !== expectedUserId || latestUser.role !== expectedRole) return;
+      if (Permissions.isAdmin(latestUser)) this.renderAdminDashboard(container, latestUser, metrics);
+      else this.renderTeacherDashboard(container, latestUser, metrics);
     }).catch(() => {
-      container.innerHTML = '<div role="alert" class="p-8 text-sm text-rose-700">Dashboard metrics could not be loaded. Check your connection and try again.</div>';
+      if (renderSeq !== activeRenderSequence) return;
+      container.innerHTML = `
+        <div role="alert" data-dashboard-state="error" class="p-8 text-sm text-rose-700 bg-rose-50/70 border border-rose-200 rounded-xl flex items-center justify-between gap-4">
+          <span>Dashboard metrics could not be loaded. Check your connection and try again.</span>
+          <button id="dashboard-retry-btn" class="px-3 py-1.5 text-xs font-semibold text-rose-800 bg-white border border-rose-300 rounded-lg hover:bg-rose-50 transition-colors">Retry</button>
+        </div>
+      `;
+      const retryBtn = container.querySelector('#dashboard-retry-btn');
+      if (retryBtn) {
+        retryBtn.addEventListener('click', () => this.render(container));
+      }
     });
   },
 
   renderAdminDashboard(container, user, metrics) {
     const settings = Data.getSettings();
     const currency = settings.currencySymbol || '$';
+    const safeCurrency = escapeHtml(currency);
     const classes = Data.getClasses();
     const exams = Data.getExaminations();
 
     const recentExams = [...exams].reverse().slice(0, 4);
 
+    // Strictly evaluate financial KPI visibility against both backend authorization and user permissions
+    const canViewPayments = isFinanceModuleAuthorized(user, metrics, 'payments', ['monthlyFeesCollected']);
+    const canViewFees = isFinanceModuleAuthorized(user, metrics, 'fees', ['outstandingFees']);
+    const canViewObligation = canViewFees && hasMetricValue(metrics, 'totalFeeObligation');
+    const canViewFeeStatus = canViewFees && hasMetricValue(metrics, 'feeStatusSummary');
+    const canViewIncome = isFinanceModuleAuthorized(user, metrics, 'income', ['otherIncome']);
+    const canViewExpenses = isFinanceModuleAuthorized(user, metrics, 'expenses', ['totalExpenses']);
+    const canViewNetBalance =
+      canViewPayments && canViewIncome && canViewExpenses && hasMetricValue(metrics, 'netBalance');
+    const canViewTransactions =
+      isFinanceModuleAuthorized(user, metrics, 'payments', ['recentTransactions']) &&
+      Array.isArray(metrics.recentTransactions);
+
+    const feesCollectedVal = canViewPayments ? Number(metrics.monthlyFeesCollected) : null;
+    const outstandingFeesVal = canViewFees ? Number(metrics.outstandingFees) : null;
+    const totalObligationVal = canViewObligation ? Number(metrics.totalFeeObligation) : null;
+
+    const feesCollectedState = !canViewPayments
+      ? 'no-permission'
+      : (feesCollectedVal === 0 ? 'zero' : 'authorized');
+    const outstandingFeesState = !canViewFees
+      ? 'no-permission'
+      : (outstandingFeesVal === 0 ? 'zero' : 'authorized');
+
+    const extraFinanceCards = [];
+    if (canViewIncome) {
+      const val = Number(metrics.otherIncome);
+      extraFinanceCards.push(`
+        <div data-kpi-module="income" data-kpi-state="${val === 0 ? 'zero' : 'authorized'}" class="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
+          <div class="flex items-center justify-between text-slate-400">
+            <span class="text-[10px] font-bold uppercase tracking-wider">${I18n.t('dashboard.otherIncome', 'Other Income')}</span>
+            ${Components.icon('trending-up', 'w-4 h-4 text-emerald-600')}
+          </div>
+          <h3 class="text-xl font-bold text-emerald-700 mt-2 tabular-nums">${safeCurrency}${formatCurrencyValue(val)}</h3>
+          <span class="text-[11px] text-slate-500 mt-1 block">${val === 0 ? 'Zero balance' : 'Non-tuition revenue'}</span>
+        </div>
+      `);
+    }
+    if (canViewExpenses) {
+      const val = Number(metrics.totalExpenses);
+      extraFinanceCards.push(`
+        <div data-kpi-module="expenses" data-kpi-state="${val === 0 ? 'zero' : 'authorized'}" class="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
+          <div class="flex items-center justify-between text-slate-400">
+            <span class="text-[10px] font-bold uppercase tracking-wider">${I18n.t('dashboard.totalExpenses', 'Total Expenses')}</span>
+            ${Components.icon('trending-down', 'w-4 h-4 text-rose-600')}
+          </div>
+          <h3 class="text-xl font-bold text-rose-700 mt-2 tabular-nums">${safeCurrency}${formatCurrencyValue(val)}</h3>
+          <span class="text-[11px] text-slate-500 mt-1 block">${val === 0 ? 'Zero balance' : 'Operational disbursements'}</span>
+        </div>
+      `);
+    }
+    if (canViewNetBalance) {
+      const val = Number(metrics.netBalance);
+      extraFinanceCards.push(`
+        <div data-kpi-module="net-balance" data-kpi-state="${val === 0 ? 'zero' : 'authorized'}" class="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
+          <div class="flex items-center justify-between text-slate-400">
+            <span class="text-[10px] font-bold uppercase tracking-wider">${I18n.t('dashboard.netBalance', 'Net Balance')}</span>
+            ${Components.icon('wallet', 'w-4 h-4 text-blue-600')}
+          </div>
+          <h3 class="text-xl font-bold ${val < 0 ? 'text-rose-700' : 'text-blue-700'} mt-2 tabular-nums">${safeCurrency}${formatCurrencyValue(val)}</h3>
+          <span class="text-[11px] text-slate-500 mt-1 block">${val === 0 ? 'Zero balance' : 'Total income minus expenses'}</span>
+        </div>
+      `);
+    }
+    if (canViewFeeStatus) {
+      const fs = metrics.feeStatusSummary || {};
+      extraFinanceCards.push(`
+        <div data-kpi-module="fees-status" data-kpi-state="authorized" class="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
+          <div class="flex items-center justify-between text-slate-400">
+            <span class="text-[10px] font-bold uppercase tracking-wider">Invoice Status</span>
+            ${Components.icon('file-spreadsheet', 'w-4 h-4 text-amber-600')}
+          </div>
+          <div class="mt-2 flex flex-wrap gap-2 text-xs tabular-nums">
+            <span class="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 font-semibold">Paid: ${Number(fs.paidCount || 0)}</span>
+            <span class="px-2 py-0.5 rounded bg-amber-50 text-amber-700 font-semibold">Partially Paid: ${Number(fs.partiallyPaidCount || 0)}</span>
+            <span class="px-2 py-0.5 rounded bg-rose-50 text-rose-700 font-semibold">Unpaid: ${Number(fs.unpaidCount || 0)}</span>
+          </div>
+        </div>
+      `);
+    }
+
     container.innerHTML = `
-      <div class="space-y-6">
+      <div class="space-y-6" data-dashboard-state="ready">
         <!-- Welcome & Date Header -->
         <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
             <h1 class="text-2xl font-bold tracking-tight text-slate-900">${I18n.t('dashboard.adminTitle', 'Administrator Console')}</h1>
             <p class="text-sm text-slate-500 mt-1">
-              ${I18n.t('dashboard.welcome', 'Welcome back')}, <strong class="text-slate-800 font-semibold">${user.fullName}</strong>. ${I18n.t('dashboard.adminSub', 'Institutional operations for')} <strong class="text-blue-600">${settings.institutionName}</strong>.
+              ${I18n.t('dashboard.welcome', 'Welcome back')}, <strong class="text-slate-800 font-semibold">${escapeHtml(user.fullName)}</strong>. ${I18n.t('dashboard.adminSub', 'Institutional operations for')} <strong class="text-blue-600">${escapeHtml(settings.institutionName)}</strong>.
             </p>
           </div>
           
@@ -84,7 +207,7 @@ export const DashboardView = {
           </div>
         </div>
 
-        <!-- 6 Main Summary KPI Cards -->
+        <!-- Main Summary KPI Cards -->
         <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3.5">
           <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-xs hover:border-blue-200 transition-colors">
             <div class="flex items-center justify-between text-slate-400">
@@ -110,7 +233,7 @@ export const DashboardView = {
               ${Components.icon('school', 'w-4 h-4 text-amber-600')}
             </div>
             <h3 class="text-2xl font-bold text-slate-900 mt-2 tabular-nums">${metrics.totalClasses}</h3>
-            <span class="text-[11px] text-slate-500 mt-1 block">${classes.map(c => c.name).slice(0, 2).join(', ')}...</span>
+            <span class="text-[11px] text-slate-500 mt-1 block">${classes.map(c => escapeHtml(c.name)).slice(0, 2).join(', ')}...</span>
           </div>
 
           <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-xs hover:border-blue-200 transition-colors">
@@ -122,64 +245,99 @@ export const DashboardView = {
             <span class="text-[11px] text-slate-500 mt-1 block">${metrics.attendanceToday.present} ${I18n.t('attendance.present', 'present')}</span>
           </div>
 
-          <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-xs hover:border-blue-200 transition-colors">
+          <div data-kpi-module="payments" data-kpi-state="${feesCollectedState}" class="bg-white p-4 rounded-xl border border-slate-200 shadow-xs hover:border-blue-200 transition-colors">
             <div class="flex items-center justify-between text-slate-400">
               <span class="text-[10px] font-bold uppercase tracking-wider">${I18n.t('dashboard.feesCollected', 'Fees Collected')}</span>
               ${Components.icon('wallet', 'w-4 h-4 text-emerald-600')}
             </div>
-            <h3 class="text-2xl font-bold text-emerald-700 mt-2 tabular-nums">${currency}${metrics.monthlyFeesCollected.toFixed(2)}</h3>
-            <span class="text-[11px] text-slate-500 mt-1 block">${I18n.t('payments.collected', 'Reconciled')}</span>
+            ${canViewPayments ? `
+              <h3 class="text-2xl font-bold text-emerald-700 mt-2 tabular-nums">${safeCurrency}${formatCurrencyValue(feesCollectedVal)}</h3>
+              <span class="text-[11px] text-slate-500 mt-1 block">${feesCollectedVal === 0 ? 'Zero balance' : I18n.t('payments.collected', 'Reconciled')}</span>
+            ` : `
+              <h3 class="text-sm font-semibold text-slate-400 mt-3">No permission</h3>
+              <span class="text-[11px] text-slate-400 mt-1 block">Payments view restricted</span>
+            `}
           </div>
 
-          <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-xs hover:border-blue-200 transition-colors">
+          <div data-kpi-module="fees" data-kpi-state="${outstandingFeesState}" class="bg-white p-4 rounded-xl border border-slate-200 shadow-xs hover:border-blue-200 transition-colors">
             <div class="flex items-center justify-between text-slate-400">
               <span class="text-[10px] font-bold uppercase tracking-wider">${I18n.t('dashboard.outstandingFees', 'Outstanding Fees')}</span>
               ${Components.icon('alert-circle', 'w-4 h-4 text-rose-600')}
             </div>
-            <h3 class="text-2xl font-bold text-rose-600 mt-2 tabular-nums">${currency}${metrics.outstandingFees.toFixed(2)}</h3>
-            <span class="text-[11px] text-rose-600 font-semibold mt-1 block">${I18n.t('payments.outstanding', 'Pending')}</span>
+            ${canViewFees ? `
+              <h3 class="text-2xl font-bold text-rose-600 mt-2 tabular-nums">${safeCurrency}${formatCurrencyValue(outstandingFeesVal)}</h3>
+              <span class="text-[11px] text-rose-600 font-semibold mt-1 block">${outstandingFeesVal === 0 ? 'Zero balance' : I18n.t('payments.outstanding', 'Pending')}</span>
+            ` : `
+              <h3 class="text-sm font-semibold text-slate-400 mt-3">No permission</h3>
+              <span class="text-[11px] text-slate-400 mt-1 block">Fees view restricted</span>
+            `}
           </div>
         </div>
+
+        ${extraFinanceCards.length > 0 ? `
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-${Math.min(4, extraFinanceCards.length)} gap-3.5">
+            ${extraFinanceCards.join('')}
+          </div>
+        ` : ''}
 
         <!-- Analytical Charts & Visual Section -->
         <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
           <!-- Monthly Fee Collection -->
-          <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-xs flex flex-col justify-between">
-            <div>
-              <div class="flex items-center justify-between border-b border-slate-100 pb-3">
-                <h3 class="text-sm font-bold text-slate-900">${I18n.t('dashboard.monthlyFeeCollection', 'Monthly Fee Collection')}</h3>
-                <span class="text-xs font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded">
-                  ${metrics.totalFeeObligation > 0 ? Math.round((metrics.monthlyFeesCollected / metrics.totalFeeObligation) * 100) : 0}%
-                </span>
-              </div>
-              
-              <div class="mt-4 space-y-3 text-xs">
-                <div>
-                  <div class="flex items-center justify-between text-slate-600 mb-1">
-                    <span>${I18n.t('payments.collected', 'Collected')}</span>
-                    <span class="font-bold text-emerald-600 tabular-nums">${currency}${metrics.monthlyFeesCollected.toFixed(2)}</span>
-                  </div>
-                  <div class="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
-                    <div class="h-full bg-emerald-500 rounded-full" style="width: ${metrics.totalFeeObligation > 0 ? Math.round((metrics.monthlyFeesCollected / metrics.totalFeeObligation) * 100) : 0}%"></div>
-                  </div>
+          <div data-panel="fee-collection" data-kpi-state="${(canViewPayments || canViewFees) ? 'authorized' : 'no-permission'}" class="bg-white p-5 rounded-xl border border-slate-200 shadow-xs flex flex-col justify-between">
+            ${(canViewPayments || canViewFees) ? `
+              <div>
+                <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+                  <h3 class="text-sm font-bold text-slate-900">${I18n.t('dashboard.monthlyFeeCollection', 'Monthly Fee Collection')}</h3>
+                  ${(canViewPayments && canViewObligation) ? `
+                    <span class="text-xs font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded">
+                      ${totalObligationVal > 0 ? Math.min(100, Math.round((feesCollectedVal / totalObligationVal) * 100)) : 0}%
+                    </span>
+                  ` : ''}
                 </div>
+                
+                <div class="mt-4 space-y-3 text-xs">
+                  ${canViewPayments ? `
+                    <div>
+                      <div class="flex items-center justify-between text-slate-600 mb-1">
+                        <span>${I18n.t('payments.collected', 'Collected')}</span>
+                        <span class="font-bold text-emerald-600 tabular-nums">${safeCurrency}${formatCurrencyValue(feesCollectedVal)}</span>
+                      </div>
+                      <div class="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
+                        <div class="h-full bg-emerald-500 rounded-full" style="width: ${(canViewObligation && totalObligationVal > 0) ? Math.min(100, Math.round((feesCollectedVal / totalObligationVal) * 100)) : (feesCollectedVal > 0 ? 100 : 0)}%"></div>
+                      </div>
+                    </div>
+                  ` : `
+                    <div class="text-slate-400 italic">Collected payments: No permission</div>
+                  `}
 
-                <div>
-                  <div class="flex items-center justify-between text-slate-600 mb-1">
-                    <span>${I18n.t('payments.outstanding', 'Outstanding')}</span>
-                    <span class="font-bold text-rose-600 tabular-nums">${currency}${metrics.outstandingFees.toFixed(2)}</span>
-                  </div>
-                  <div class="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
-                    <div class="h-full bg-rose-500 rounded-full" style="width: ${metrics.totalFeeObligation > 0 ? Math.round((metrics.outstandingFees / metrics.totalFeeObligation) * 100) : 0}%"></div>
-                  </div>
+                  ${canViewFees ? `
+                    <div>
+                      <div class="flex items-center justify-between text-slate-600 mb-1">
+                        <span>${I18n.t('payments.outstanding', 'Outstanding')}</span>
+                        <span class="font-bold text-rose-600 tabular-nums">${safeCurrency}${formatCurrencyValue(outstandingFeesVal)}</span>
+                      </div>
+                      <div class="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
+                        <div class="h-full bg-rose-500 rounded-full" style="width: ${(canViewObligation && totalObligationVal > 0) ? Math.min(100, Math.round((outstandingFeesVal / totalObligationVal) * 100)) : 0}%"></div>
+                      </div>
+                    </div>
+                  ` : `
+                    <div class="text-slate-400 italic">Outstanding fees: No permission</div>
+                  `}
                 </div>
               </div>
-            </div>
 
-            <div class="mt-5 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-              <span>${I18n.t('payments.totalDue', 'Total Obligation')}:</span>
-              <strong class="text-slate-900 font-bold tabular-nums">${currency}${metrics.totalFeeObligation.toFixed(2)}</strong>
-            </div>
+              ${canViewObligation ? `
+                <div class="mt-5 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+                  <span>${I18n.t('payments.totalDue', 'Total Obligation')}:</span>
+                  <strong class="text-slate-900 font-bold tabular-nums">${safeCurrency}${formatCurrencyValue(totalObligationVal)}</strong>
+                </div>
+              ` : ''}
+            ` : `
+              <div class="p-4 text-center text-xs text-slate-400">
+                <p class="font-semibold text-slate-500">Financial Overview Restricted</p>
+                <p class="mt-1">No permission to view fee or payment metrics.</p>
+              </div>
+            `}
           </div>
 
           <!-- Attendance Overview -->
@@ -221,12 +379,12 @@ export const DashboardView = {
               </div>
 
               <div class="mt-3 space-y-2 text-xs">
-                ${metrics.classDistribution.map(cd => {
+                ${(metrics.classDistribution || []).map(cd => {
                   const pct = metrics.totalStudents > 0 ? Math.round((cd.studentCount / metrics.totalStudents) * 100) : 0;
                   return `
                     <div>
                       <div class="flex items-center justify-between text-slate-600 mb-0.5">
-                        <span class="font-medium">${cd.className}</span>
+                        <span class="font-medium">${escapeHtml(cd.className)}</span>
                         <span class="tabular-nums font-semibold text-slate-900">${cd.studentCount} (${pct}%)</span>
                       </div>
                       <div class="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
@@ -255,15 +413,15 @@ export const DashboardView = {
                 <a href="#students" class="text-xs font-semibold text-blue-600 hover:underline">${I18n.t('dashboard.viewAll', 'View All')}</a>
               </div>
               <div class="divide-y divide-slate-100 text-xs">
-                ${metrics.recentStudents.map(s => {
+                ${(metrics.recentStudents || []).map(s => {
                   const cls = classes.find(c => c.id === s.classId);
                   return `
                     <div class="p-3 flex items-center justify-between hover:bg-slate-50">
                       <div>
-                        <p class="font-semibold text-slate-900">${s.fullName}</p>
-                        <span class="text-slate-400 font-mono text-[11px]">${s.admissionNumber || s.id} · ${cls ? cls.name : ''}</span>
+                        <p class="font-semibold text-slate-900">${escapeHtml(s.fullName)}</p>
+                        <span class="text-slate-400 font-mono text-[11px]">${escapeHtml(s.admissionNumber || s.id)} · ${escapeHtml(cls ? cls.name : '')}</span>
                       </div>
-                      <span class="text-slate-400 tabular-nums text-[11px]">${s.registrationDate}</span>
+                      <span class="text-slate-400 tabular-nums text-[11px]">${escapeHtml(s.registrationDate)}</span>
                     </div>
                   `;
                 }).join('')}
@@ -272,28 +430,34 @@ export const DashboardView = {
           </div>
 
           <!-- Recent Transactions -->
-          <div class="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden flex flex-col justify-between">
+          <div data-panel="recent-transactions" data-kpi-state="${canViewTransactions ? 'authorized' : 'no-permission'}" class="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden flex flex-col justify-between">
             <div>
               <div class="p-4 border-b border-slate-100 flex items-center justify-between">
                 <h3 class="text-sm font-bold text-slate-900">${I18n.t('dashboard.recentPayments', 'Recent Payments')}</h3>
-                <a href="#payments" class="text-xs font-semibold text-blue-600 hover:underline">${I18n.t('nav.payments', 'Fee Ledger')}</a>
+                ${canViewTransactions ? `<a href="#payments" class="text-xs font-semibold text-blue-600 hover:underline">${I18n.t('nav.payments', 'Fee Ledger')}</a>` : ''}
               </div>
               <div class="divide-y divide-slate-100 text-xs">
-                ${metrics.recentTransactions.map(p => {
-                  const student = Data.getStudentById(p.studentId);
-                  return `
-                    <div class="p-3 flex items-center justify-between hover:bg-slate-50">
-                      <div>
-                        <p class="font-semibold text-slate-900">${student ? student.fullName : p.studentId}</p>
-                        <span class="text-slate-400 text-[11px]">${p.feeCategory} · <span class="font-mono text-slate-600 font-medium">${p.paymentMethod}</span></span>
+                ${canViewTransactions ? (
+                  metrics.recentTransactions.length > 0 ? metrics.recentTransactions.map(p => {
+                    const student = Data.getStudentById(p.studentId);
+                    return `
+                      <div class="p-3 flex items-center justify-between hover:bg-slate-50">
+                        <div>
+                          <p class="font-semibold text-slate-900">${escapeHtml(student ? student.fullName : p.studentId)}</p>
+                          <span class="text-slate-400 text-[11px]">${escapeHtml(p.feeCategory)} · <span class="font-mono text-slate-600 font-medium">${escapeHtml(p.paymentMethod)}</span></span>
+                        </div>
+                        <div class="text-right">
+                          <span class="font-bold text-emerald-600 tabular-nums block">${safeCurrency}${formatCurrencyValue(p.amountPaid)}</span>
+                          <span class="text-[10px] text-slate-400">${escapeHtml(p.paymentDate)}</span>
+                        </div>
                       </div>
-                      <div class="text-right">
-                        <span class="font-bold text-emerald-600 tabular-nums block">${currency}${p.amountPaid.toFixed(2)}</span>
-                        <span class="text-[10px] text-slate-400">${p.paymentDate}</span>
-                      </div>
-                    </div>
-                  `;
-                }).join('')}
+                    `;
+                  }).join('') : `
+                    <div class="p-6 text-center text-slate-400">No confirmed payments recorded yet.</div>
+                  `
+                ) : `
+                  <div class="p-6 text-center text-slate-400">No permission to view payment transactions.</div>
+                `}
               </div>
             </div>
           </div>
@@ -312,8 +476,8 @@ export const DashboardView = {
                   return `
                     <div class="p-3 flex items-center justify-between hover:bg-slate-50">
                       <div>
-                        <p class="font-semibold text-slate-900">${ex.examType} (${cls ? cls.name : ''})</p>
-                        <span class="text-slate-400 text-[11px]">${ex.term} · ${ex.academicYear}</span>
+                        <p class="font-semibold text-slate-900">${escapeHtml((ex.examType === 'Other' && ex.examName) ? ex.examName : ex.examType)} (${escapeHtml(cls ? cls.name : '')})</p>
+                        <span class="text-slate-400 text-[11px]">${ex.subjectName ? `${escapeHtml(ex.subjectName)} · ` : ''}${escapeHtml(ex.academicYear)}</span>
                       </div>
                       <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-blue-50 text-blue-700">
                         ${gradedCount} graded
@@ -369,8 +533,8 @@ export const DashboardView = {
                   className: cls ? cls.name : 'Class',
                   subjectName: sub.name,
                   maxMarks: sub.maxMarks,
-                  examType: ex.examType,
-                  term: ex.term,
+                  examType: (ex.examType === 'Other' && ex.examName) ? ex.examName : ex.examType,
+                  academicYear: ex.academicYear,
                   studentName: st.fullName,
                   score: markObj[sub.id]
                 });
@@ -395,7 +559,7 @@ export const DashboardView = {
           <div>
             <h1 class="text-2xl font-bold tracking-tight text-slate-900">${I18n.t('dashboard.teacherTitle', 'Teacher Workspace')}</h1>
             <p class="text-sm text-slate-500 mt-1">
-              ${I18n.t('dashboard.welcome', 'Welcome back')}, <strong class="text-slate-800 font-semibold">${user.fullName}</strong>. ${I18n.t('dashboard.teacherSub', 'Review your teaching roster, roll call duties, and marks entry tasks.')}
+              ${I18n.t('dashboard.welcome', 'Welcome back')}, <strong class="text-slate-800 font-semibold">${escapeHtml(user.fullName)}</strong>. ${I18n.t('dashboard.teacherSub', 'Review your teaching roster, roll call duties, and marks entry tasks.')}
             </p>
           </div>
           <div class="flex items-center gap-2">
@@ -416,7 +580,7 @@ export const DashboardView = {
               ${Components.icon('school', 'w-4 h-4 text-blue-600')}
             </div>
             <h3 class="text-2xl font-bold text-slate-900 mt-2 tabular-nums">${metrics.totalClasses}</h3>
-            <span class="text-xs text-slate-500 mt-0.5 block truncate">${myClasses.map(c => c.name).join(', ') || I18n.t('common.none', 'None')}</span>
+            <span class="text-xs text-slate-500 mt-0.5 block truncate">${myClasses.map(c => escapeHtml(c.name)).join(', ') || I18n.t('common.none', 'None')}</span>
           </div>
 
           <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-xs hover:border-amber-400/70 transition-colors">
@@ -425,7 +589,7 @@ export const DashboardView = {
               ${Components.icon('book-open', 'w-4 h-4 text-amber-600')}
             </div>
             <h3 class="text-2xl font-bold text-slate-900 mt-2 tabular-nums">${mySubjects.length}</h3>
-            <span class="text-xs text-slate-500 mt-0.5 block truncate">${mySubjects.map(s => s.name).slice(0, 2).join(', ') || I18n.t('common.none', 'None')}</span>
+            <span class="text-xs text-slate-500 mt-0.5 block truncate">${mySubjects.map(s => escapeHtml(s.name)).slice(0, 2).join(', ') || I18n.t('common.none', 'None')}</span>
           </div>
 
           <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-xs hover:border-blue-300 transition-colors">
@@ -474,8 +638,8 @@ export const DashboardView = {
                     <!-- Class Header & Room -->
                     <div class="flex items-start justify-between">
                       <div>
-                        <h3 class="text-base font-bold text-slate-900">${cls.name}</h3>
-                        <span class="text-xs text-slate-500">Room ${cls.room || '101'} · Section ${cls.section}</span>
+                        <h3 class="text-base font-bold text-slate-900">${escapeHtml(cls.name)}</h3>
+                        <span class="text-xs text-slate-500">Room ${escapeHtml(cls.room || '101')} · Section ${escapeHtml(cls.section)}</span>
                       </div>
                       <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold bg-slate-100 text-slate-700">
                         ${classStudents.length} Students
@@ -488,7 +652,7 @@ export const DashboardView = {
                       <div class="flex flex-wrap gap-1.5">
                         ${classSubs.length > 0 ? classSubs.map(s => `
                           <span class="px-2 py-0.5 rounded text-[11px] font-semibold bg-blue-50 text-blue-800 border border-blue-200/70">
-                            ${s.name} (${s.maxMarks} pts)
+                            ${escapeHtml(s.name)} (${s.maxMarks} pts)
                           </span>
                         `).join('') : `
                           <span class="text-xs text-slate-400 italic">No subjects configured</span>
@@ -519,7 +683,7 @@ export const DashboardView = {
                   <div class="pt-3 border-t border-slate-100 grid grid-cols-2 gap-2">
                     <button 
                       class="teacher-take-att-btn flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-xs transition-colors"
-                      data-class-id="${cls.id}"
+                      data-class-id="${escapeHtml(cls.id)}"
                     >
                       ${Components.icon('clipboard-check', 'w-3.5 h-3.5')}
                       <span>Take Attendance</span>
@@ -527,7 +691,7 @@ export const DashboardView = {
 
                     <button 
                       class="teacher-enter-marks-btn flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-blue-900 bg-slate-50 hover:bg-blue-50 border border-slate-200 rounded-lg transition-colors"
-                      data-class-id="${cls.id}"
+                      data-class-id="${escapeHtml(cls.id)}"
                     >
                       ${Components.icon('file-spreadsheet', 'w-3.5 h-3.5')}
                       <span>Enter Marks</span>
@@ -552,8 +716,8 @@ export const DashboardView = {
                 return `
                   <div class="p-3 bg-slate-50 rounded-lg border border-slate-200 flex items-center justify-between">
                     <div>
-                      <p class="font-semibold text-slate-900">${sub.name}</p>
-                      <span class="text-slate-400 font-mono text-[11px]">Class: ${cls ? cls.name : ''} · Max: ${sub.maxMarks} pts</span>
+                      <p class="font-semibold text-slate-900">${escapeHtml(sub.name)}</p>
+                      <span class="text-slate-400 font-mono text-[11px]">Class: ${escapeHtml(cls ? cls.name : '')} · Max: ${sub.maxMarks} pts</span>
                     </div>
                     <a href="#examinations" class="text-blue-600 font-semibold hover:underline">
                       ${I18n.t('examinations.saveMarks', 'Grade')} →
@@ -586,7 +750,7 @@ export const DashboardView = {
               return `
                 <div class="p-4 rounded-lg border ${isTaken ? 'bg-emerald-50/40 border-emerald-200' : 'bg-slate-50 border-slate-200'} flex items-center justify-between">
                   <div>
-                    <h4 class="font-bold text-slate-900 text-sm">${cls.name} <span class="text-xs font-normal text-slate-500">· Section ${cls.section}</span></h4>
+                    <h4 class="font-bold text-slate-900 text-sm">${escapeHtml(cls.name)} <span class="text-xs font-normal text-slate-500">· Section ${escapeHtml(cls.section)}</span></h4>
                     <p class="text-xs text-slate-500 mt-0.5">${studentsInCls} ${I18n.t('nav.students', 'students')}</p>
                     ${isTaken ? `
                       <span class="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 mt-1">
@@ -628,10 +792,10 @@ export const DashboardView = {
                 <tbody class="divide-y divide-slate-100">
                   ${myRecentMarks.slice(0, 5).map(m => `
                     <tr>
-                      <td class="py-2.5 px-4 font-semibold text-slate-900">${m.studentName}</td>
-                      <td class="py-2.5 px-4">${m.className}</td>
-                      <td class="py-2.5 px-4">${m.subjectName}</td>
-                      <td class="py-2.5 px-4">${m.examType} (${m.term})</td>
+                      <td class="py-2.5 px-4 font-semibold text-slate-900">${escapeHtml(m.studentName)}</td>
+                      <td class="py-2.5 px-4">${escapeHtml(m.className)}</td>
+                      <td class="py-2.5 px-4">${escapeHtml(m.subjectName)}</td>
+                      <td class="py-2.5 px-4">${escapeHtml(m.examType)}</td>
                       <td class="py-2.5 px-4 text-right tabular-nums font-bold text-blue-600">${m.score} / ${m.maxMarks}</td>
                     </tr>
                   `).join('')}
@@ -653,7 +817,7 @@ export const DashboardView = {
                 type="text" 
                 id="teacher-student-search-input" 
                 placeholder="${I18n.t('students.searchPlaceholder', 'Search your students...')}" 
-                value="${teacherStudentSearchQuery}"
+                value="${escapeHtml(teacherStudentSearchQuery)}"
                 class="w-full px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 text-slate-800"
               />
             </div>
@@ -676,13 +840,13 @@ export const DashboardView = {
                   const cls = classes.find(c => c.id === s.classId);
                   return `
                     <tr class="hover:bg-slate-50 transition-colors">
-                      <td class="py-2.5 px-4 font-mono font-medium text-blue-600">${s.admissionNumber || s.id}</td>
-                      <td class="py-2.5 px-4 font-semibold text-slate-900">${s.fullName}</td>
-                      <td class="py-2.5 px-4">${cls ? cls.name : ''}</td>
-                      <td class="py-2.5 px-4">${s.gender}</td>
-                      <td class="py-2.5 px-4 font-mono text-slate-500">${s.parentPhone}</td>
+                      <td class="py-2.5 px-4 font-mono font-medium text-blue-600">${escapeHtml(s.admissionNumber || s.id)}</td>
+                      <td class="py-2.5 px-4 font-semibold text-slate-900">${escapeHtml(s.fullName)}</td>
+                      <td class="py-2.5 px-4">${escapeHtml(cls ? cls.name : '')}</td>
+                      <td class="py-2.5 px-4">${escapeHtml(s.gender)}</td>
+                      <td class="py-2.5 px-4 font-mono text-slate-500">${escapeHtml(s.parentPhone)}</td>
                       <td class="py-2.5 px-4 text-right">
-                        <button class="teacher-view-student-profile-btn text-blue-600 font-semibold hover:underline" data-id="${s.id}">
+                        <button class="teacher-view-student-profile-btn text-blue-600 font-semibold hover:underline" data-id="${escapeHtml(s.id)}">
                           ${I18n.t('common.view', 'View')}
                         </button>
                       </td>
@@ -769,7 +933,7 @@ export const DashboardView = {
         const content = `
           <div class="space-y-4">
             <div class="flex items-center justify-between text-xs text-slate-500 pb-2 border-b border-slate-200">
-              <span>${I18n.t('classes.title', 'Class')}: <strong class="text-slate-900">${cls.name}</strong> (Section ${cls.section})</span>
+              <span>${I18n.t('classes.title', 'Class')}: <strong class="text-slate-900">${escapeHtml(cls.name)}</strong> (Section ${escapeHtml(cls.section)})</span>
               <span class="font-semibold text-slate-800">${students.length} ${I18n.t('nav.students', 'students')}</span>
             </div>
             <div class="max-h-72 overflow-y-auto custom-scrollbar border border-slate-200 rounded-lg">
@@ -785,10 +949,10 @@ export const DashboardView = {
                 <tbody class="divide-y divide-slate-100">
                   ${students.length > 0 ? students.map(s => `
                     <tr class="hover:bg-slate-50">
-                      <td class="py-2 px-3 font-mono font-medium text-blue-600">${s.admissionNumber || s.id}</td>
-                      <td class="py-2 px-3 font-semibold text-slate-800">${s.fullName}</td>
-                      <td class="py-2 px-3">${s.gender}</td>
-                      <td class="py-2 px-3 font-mono text-slate-500">${s.parentPhone}</td>
+                      <td class="py-2 px-3 font-mono font-medium text-blue-600">${escapeHtml(s.admissionNumber || s.id)}</td>
+                      <td class="py-2 px-3 font-semibold text-slate-800">${escapeHtml(s.fullName)}</td>
+                      <td class="py-2 px-3">${escapeHtml(s.gender)}</td>
+                      <td class="py-2 px-3 font-mono text-slate-500">${escapeHtml(s.parentPhone)}</td>
                     </tr>
                   `).join('') : `
                     <tr><td colspan="4" class="p-4 text-center text-slate-400">No students found.</td></tr>

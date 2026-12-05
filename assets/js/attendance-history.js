@@ -7,7 +7,7 @@
 import { Data } from './data.js';
 import { Auth } from './auth.js';
 import { Permissions } from './permissions.js';
-import { Components } from './components.js';
+import { Components, escapeHtml } from './components.js';
 import { I18n } from './i18n.js';
 
 let filterClassId = '';
@@ -130,8 +130,8 @@ export const AttendanceHistoryView = {
               <select id="hist-class-filter" class="py-2 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-semibold text-slate-800">
                 <option value="">All My Classes</option>
                 ${availableClasses.map(c => `
-                  <option value="${c.id}" ${filterClassId === c.id ? 'selected' : ''}>
-                    ${c.name}
+                  <option value="${escapeHtml(c.id)}" ${filterClassId === c.id ? 'selected' : ''}>
+                    ${escapeHtml(c.name)}
                   </option>
                 `).join('')}
               </select>
@@ -142,7 +142,7 @@ export const AttendanceHistoryView = {
               <input 
                 type="date" 
                 id="hist-date-filter" 
-                value="${filterDate}"
+                value="${escapeHtml(filterDate)}"
                 class="py-2 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 text-slate-800 font-mono"
               />
             </div>
@@ -182,10 +182,10 @@ export const AttendanceHistoryView = {
                   return `
                     <tr class="hover:bg-slate-50 transition-colors">
                       <td class="py-3 px-4">
-                        <span class="font-bold text-slate-900 text-sm">${sess.className}</span>
-                        ${sess.room ? `<span class="text-slate-400 text-[11px] block">Room ${sess.room}</span>` : ''}
+                        <span class="font-bold text-slate-900 text-sm">${escapeHtml(sess.className)}</span>
+                        ${sess.room ? `<span class="text-slate-400 text-[11px] block">Room ${escapeHtml(sess.room)}</span>` : ''}
                       </td>
-                      <td class="py-3 px-4 font-mono font-medium text-slate-700">${sess.date}</td>
+                      <td class="py-3 px-4 font-mono font-medium text-slate-700">${escapeHtml(sess.date)}</td>
                       <td class="py-3 px-4 text-center tabular-nums font-semibold text-slate-800">${sess.totalStudents}</td>
                       <td class="py-3 px-4 text-center tabular-nums">
                         <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
@@ -206,7 +206,7 @@ export const AttendanceHistoryView = {
                         </div>
                       </td>
                       <td class="py-3 px-4 text-right">
-                        <button class="view-session-details-btn px-3 py-1 text-xs font-semibold text-blue-600 hover:text-blue-800 hover:bg-blue-50 rounded-lg transition-colors" data-class="${sess.classId}" data-date="${sess.date}">
+                        <button class="view-session-details-btn px-3 py-1 text-xs font-semibold text-blue-600 hover:text-blue-800 hover:bg-blue-50 rounded-lg transition-colors" data-class="${escapeHtml(sess.classId)}" data-date="${escapeHtml(sess.date)}">
                           View Details
                         </button>
                       </td>
@@ -275,8 +275,8 @@ export const AttendanceHistoryView = {
       <div class="space-y-4">
         <div class="p-3 bg-slate-50 rounded-lg border border-slate-200 flex items-center justify-between text-xs">
           <div>
-            <span class="font-bold text-slate-900">${cls ? cls.name : 'Class'}</span>
-            <span class="text-slate-500 ml-2">Date: <strong class="font-mono text-slate-800">${date}</strong></span>
+            <span class="font-bold text-slate-900">${escapeHtml(cls ? cls.name : 'Class')}</span>
+            <span class="text-slate-500 ml-2">Date: <strong class="font-mono text-slate-800">${escapeHtml(date)}</strong></span>
           </div>
           <span class="text-slate-500">${sessionRecords.length} student records</span>
         </div>
@@ -302,11 +302,11 @@ export const AttendanceHistoryView = {
 
                 return `
                   <tr class="hover:bg-slate-50">
-                    <td class="py-2 px-3 font-mono font-medium text-blue-600">${st.id}</td>
-                    <td class="py-2 px-3 font-semibold text-slate-900">${st.fullName}</td>
+                    <td class="py-2 px-3 font-mono font-medium text-blue-600">${escapeHtml(st.admissionNumber || st.id)}</td>
+                    <td class="py-2 px-3 font-semibold text-slate-900">${escapeHtml(st.fullName)}</td>
                     <td class="py-2 px-3 text-center">
                       <span class="inline-block px-2.5 py-0.5 rounded text-[11px] font-bold border ${statusBadge}">
-                        ${status}
+                        ${escapeHtml(status)}
                       </span>
                     </td>
                   </tr>

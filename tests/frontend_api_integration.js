@@ -54,6 +54,7 @@ async function runTests() {
   // --- TEST GROUP 1: Storage & Seeding ---
   console.log('--- Group 1: Storage Persistence & Schema Keys ---');
   Storage.init();
+  Storage.resetToSeed({ allowDemoSeed: true });
   assert(Storage.KEYS.USERS === 'studently_users', 'Storage has USERS key');
   assert(Storage.KEYS.PAYMENTS === 'studently_payments', 'Storage has PAYMENTS key');
   assert(Storage.KEYS.FEE_STRUCTURES === 'studently_fee_structures', 'Storage has FEE_STRUCTURES key');
@@ -71,8 +72,10 @@ async function runTests() {
   const testAccess = 'mock-access-token-jwt-stage38';
   const testRefresh = 'mock-refresh-token-jwt-stage38';
   ApiClient.setTokens(testAccess, testRefresh);
-  assert(ApiClient.getAccessToken() === testAccess, 'Access token stored correctly');
-  assert(ApiClient.getRefreshToken() === testRefresh, 'Refresh token stored correctly');
+  assert(ApiClient.getAccessToken() === testAccess, 'Access token held in memory correctly');
+  assert(ApiClient.getRefreshToken() === null, 'Refresh token is never exposed to JavaScript');
+  assert(localStorage.getItem('alimaama_access_token') === null, 'Access token is never persisted in localStorage');
+  assert(localStorage.getItem('alimaama_refresh_token') === null, 'Refresh token is never persisted in localStorage');
   assert(API.hasToken() === true, 'API.hasToken() reports true after token set');
 
   // --- TEST GROUP 3: Namespaces & Endpoint Mapping ---
@@ -91,6 +94,7 @@ async function runTests() {
   assert(typeof API.teachers.list === 'function', 'API.teachers.list exists');
   assert(typeof API.students.list === 'function', 'API.students.list exists');
   assert(typeof API.students.nextId === 'function', 'API.students.nextId exists');
+  assert(typeof API.students.promote === 'function' && typeof API.students.promotions === 'function', 'API exposes backend promotion and history endpoints');
 
   assert(typeof API.attendance.list === 'function', 'API.attendance.list exists');
   assert(typeof API.attendance.recordBatch === 'function', 'API.attendance.recordBatch exists');
@@ -142,9 +146,56 @@ async function runTests() {
   console.log('\n--- Group 5: Payment Processing & Ledger ---');
   Storage.set(Storage.KEYS.SESSION, adminUser);
 
+  const testStudent = {
+    ...Data.getStudents().find(student => student.id === 'STD-1001'),
+    id: '0f8fad5b-d9cb-469f-a165-70867728950e',
+    admissionNumber: 'STD-2026-001',
+  };
+  const normalizedStudent = Data._mapStudentFromBackend({
+    id: testStudent.id,
+    admission_number: testStudent.admissionNumber,
+    full_name: testStudent.fullName,
+    classroom: testStudent.classId,
+  });
+  assert(normalizedStudent.id === testStudent.id, 'Backend student UUID remains the internal identifier');
+  assert(normalizedStudent.admissionNumber === testStudent.admissionNumber, 'Backend admission number remains the display identifier');
+  Storage.set(Storage.KEYS.STUDENTS, [testStudent, ...Data.getStudents().filter(student => student.id !== 'STD-1001')]);
+  const originalStudentList = API.students.list;
+  let scopedStudentRequests = 0;
+  API.students.list = async () => {
+    scopedStudentRequests++;
+    return [{
+      id: testStudent.id,
+      admission_number: testStudent.admissionNumber,
+      full_name: testStudent.fullName,
+      gender: testStudent.gender,
+      date_of_birth: testStudent.dateOfBirth,
+      parent_phone: testStudent.parentPhone,
+      classroom: testStudent.classId,
+      registration_date: testStudent.registrationDate,
+      status: 'Active',
+    }];
+  };
+  try {
+    assert(await Data.syncFromBackend(['students']), 'Student-only synchronization succeeds');
+  } finally {
+    API.students.list = originalStudentList;
+  }
+  assert(scopedStudentRequests === 1, 'Student-only synchronization fetches only the requested resource');
+  assert(Data.getStudents()[0].id === testStudent.id, 'Student synchronization caches UUID identity');
+  assert(Data.getStudents()[0].admissionNumber === testStudent.admissionNumber, 'Student synchronization caches official admission number');
+  Storage.set(Storage.KEYS.MONTHLY_FEE_STRUCTURES, [{
+    id: 'integration-fee-plan', classroomId: testStudent.classId, academicYear: '2026-2027',
+    effectiveFrom: '2026-01-01', effectiveTo: null, monthlyFee: 45, isActive: true,
+  }]);
   const initialPaymentsCount = Data.getPayments().length;
-  const recorded = Data.recordPayment({
-    studentId: 'STD-1001',
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    id: 'backend-payment-integration', receipt_number: 'RCP-INT-001', amount_paid: '45.00',
+    transaction_ref: 'TXN-INT-001', transaction_type: 'PAYMENT',
+  }), { status: 201, headers: { 'Content-Type': 'application/json' } });
+  const submission = await Data.recordPayment({
+    studentId: testStudent.id,
     feeCategory: 'Class Fee',
     month: '2026-03',
     amountDue: '45.00',
@@ -152,9 +203,14 @@ async function runTests() {
     paymentMethod: 'Cash',
     notes: 'Integration test fee payment',
   });
+  const recorded = submission.localRecord;
+  assert(recorded.studentId === testStudent.id, 'Payment retains the student UUID as its internal reference');
+  assert(testStudent.admissionNumber === 'STD-2026-001', 'Student retains official admission number for display');
+  await submission.confirmationPromise;
+  globalThis.fetch = originalFetch;
 
   assert(recorded !== null, 'Payment recorded successfully');
-  assert(recorded.studentId === 'STD-1001', 'Payment has correct student ID');
+  assert(recorded.studentId === testStudent.id, 'Payment has correct internal student UUID');
   assert(recorded.amountPaid === 45.0, 'Payment has correct amount paid');
   assert(typeof recorded.idempotencyKey === 'string' && recorded.idempotencyKey.length > 5, 'Idempotency key generated');
   assert(Data.getPayments().length === initialPaymentsCount + 1, 'Payment appended to ledger');
@@ -162,33 +218,52 @@ async function runTests() {
   // Ledger calculation test
   const ledger = Data.getStudentFeeLedger('2026-03');
   assert(Array.isArray(ledger), 'Fee ledger is returned as array');
-  const studentLedgerEntry = ledger.find(l => l.studentId === 'STD-1001');
+  const studentLedgerEntry = ledger.find(l => l.studentId === testStudent.id);
   assert(!!studentLedgerEntry, 'Student entry found in ledger');
-  assert(studentLedgerEntry.classFeePaid >= 45.0, 'Class fee payment reflected in student ledger');
+  assert(studentLedgerEntry.totalPaid >= 45.0, 'Monthly fee payment reflected in student ledger');
 
   // --- TEST GROUP 6: Income & Expenses Operations ---
   console.log('\n--- Group 6: Income & Expense Operations ---');
-  const income = Data.addIncome({
-    title: 'Donation for Quran Competition',
-    category: 'Donations',
-    amount: 150.0,
-    paymentMethod: 'Cash',
-    referenceNumber: 'DON-2026-001',
+  const origIncomeCreate = API.finances.incomes.create;
+  const origExpenseCreate = API.finances.expenses.create;
+  API.finances.incomes.create = async (payload) => ({
+    id: 'inc-integration-001',
+    ...payload,
+    created_at: '2026-03-01T00:00:00Z',
   });
-  assert(income !== null, 'Income recorded successfully');
-  assert(income.amount === 150.0, 'Income amount matches');
-  assert(Data.getIncomes().length > 0, 'Incomes list populated');
+  API.finances.expenses.create = async (payload) => ({
+    id: 'exp-integration-001',
+    ...payload,
+    created_at: '2026-03-01T00:00:00Z',
+  });
+  try {
+    const income = await Data.addIncome({
+      title: 'Donation for Quran Competition',
+      category: 'Donations',
+      amount: 150.0,
+      paymentMethod: 'Cash',
+      referenceNumber: 'DON-2026-001',
+    });
+    assert(income !== null, 'Income recorded successfully');
+    assert(income.id === 'inc-integration-001', 'Income receives authoritative backend ID');
+    assert(income.amount === 150.0, 'Income amount matches');
+    assert(Data.getIncomes().length > 0, 'Incomes list populated');
 
-  const expense = Data.addExpense({
-    title: 'Office Stationery & Books',
-    category: 'Educational Supplies',
-    amount: 65.5,
-    paymentMethod: 'Cash',
-    referenceNumber: 'EXP-2026-001',
-  });
-  assert(expense !== null, 'Expense recorded successfully');
-  assert(expense.amount === 65.5, 'Expense amount matches');
-  assert(Data.getExpenses().length > 0, 'Expenses list populated');
+    const expense = await Data.addExpense({
+      title: 'Office Stationery & Books',
+      category: 'Educational Supplies',
+      amount: 65.5,
+      paymentMethod: 'Cash',
+      referenceNumber: 'EXP-2026-001',
+    });
+    assert(expense !== null, 'Expense recorded successfully');
+    assert(expense.id === 'exp-integration-001', 'Expense receives authoritative backend ID');
+    assert(expense.amount === 65.5, 'Expense amount matches');
+    assert(Data.getExpenses().length > 0, 'Expenses list populated');
+  } finally {
+    API.finances.incomes.create = origIncomeCreate;
+    API.finances.expenses.create = origExpenseCreate;
+  }
 
   console.log('\n=============================================================');
   console.log(`  ALL ${passedTests}/${totalTests} FRONTEND INTEGRATION TESTS PASSED!`);

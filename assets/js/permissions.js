@@ -28,6 +28,38 @@ export const PERMISSION_ACTIONS = [
   { id: 'export', label: 'Export', labelKey: 'permissions.actExport' }
 ];
 
+const EMPTY_MODULE_PERMS = {
+  view: false,
+  add: false,
+  edit: false,
+  delete: false,
+  import: false,
+  print: false,
+  export: false,
+};
+
+const GRANULAR_FINANCE_MODULES = ['fees', 'income', 'expenses'];
+const GRANULAR_ADMIN_MODULES = ['settings'];
+const GRANULAR_ACADEMIC_MODULES = ['classes'];
+
+function normalizeModuleFlags(flags = {}, fallback = EMPTY_MODULE_PERMS) {
+  const src = flags && typeof flags === 'object' ? flags : {};
+  const resolve = (shortKey, longKey) => {
+    if (src[shortKey] !== undefined) return Boolean(src[shortKey]);
+    if (src[longKey] !== undefined) return Boolean(src[longKey]);
+    return Boolean(fallback[shortKey]);
+  };
+  return {
+    view: resolve('view', 'can_view'),
+    add: resolve('add', 'can_add'),
+    edit: resolve('edit', 'can_edit'),
+    delete: resolve('delete', 'can_delete'),
+    import: resolve('import', 'can_import'),
+    print: resolve('print', 'can_print'),
+    export: resolve('export', 'can_export'),
+  };
+}
+
 export const Permissions = {
   isAdmin(user) {
     return !!(user && user.role === ROLES.ADMIN);
@@ -44,7 +76,12 @@ export const Permissions = {
         attendance: { view: true, add: true, edit: true, delete: true, import: false, print: true, export: true },
         examinations: { view: true, add: true, edit: true, delete: true, import: false, print: true, export: true },
         reports: { view: true, add: false, edit: false, delete: false, import: false, print: true, export: true },
-        payments: { view: true, add: true, edit: true, delete: true, import: false, print: true, export: true }
+        payments: { view: true, add: true, edit: true, delete: true, import: false, print: true, export: true },
+        fees: { view: true, add: true, edit: true, delete: true, import: false, print: true, export: true },
+        income: { view: true, add: true, edit: true, delete: true, import: false, print: true, export: true },
+        expenses: { view: true, add: true, edit: true, delete: true, import: false, print: true, export: true },
+        classes: { view: true, add: true, edit: true, delete: true, import: false, print: true, export: true },
+        settings: { view: true, add: true, edit: true, delete: true, import: false, print: true, export: true }
       };
     }
 
@@ -54,7 +91,12 @@ export const Permissions = {
       attendance: { view: true, add: true, edit: true, delete: false, import: false, print: true, export: false },
       examinations: { view: true, add: true, edit: true, delete: false, import: false, print: true, export: false },
       reports: { view: true, add: false, edit: false, delete: false, import: false, print: true, export: true },
-      payments: { view: false, add: false, edit: false, delete: false, import: false, print: false, export: false }
+      payments: { ...EMPTY_MODULE_PERMS },
+      fees: { ...EMPTY_MODULE_PERMS },
+      income: { ...EMPTY_MODULE_PERMS },
+      expenses: { ...EMPTY_MODULE_PERMS },
+      classes: { view: true, add: false, edit: false, delete: false, import: false, print: false, export: false },
+      settings: { ...EMPTY_MODULE_PERMS }
     };
   },
 
@@ -66,23 +108,72 @@ export const Permissions = {
     return { ...user, ...fresh, teacherDetails: user.teacherDetails };
   },
 
+  _getEmptyPermissionsMap() {
+    const empty = {};
+    [...PERMISSION_MODULES.map(m => m.id), ...GRANULAR_FINANCE_MODULES, ...GRANULAR_ADMIN_MODULES, ...GRANULAR_ACADEMIC_MODULES].forEach(modId => {
+      empty[modId] = { ...EMPTY_MODULE_PERMS };
+    });
+    return empty;
+  },
+
   getUserPermissions(user) {
-    if (!user) return this.getDefaultPermissions(ROLES.TEACHER);
+    if (!user) return this._getEmptyPermissionsMap();
     const resolved = this._resolveLatestUser(user);
+    if (!resolved || (resolved.role !== ROLES.ADMIN && resolved.role !== ROLES.TEACHER)) {
+      return this._getEmptyPermissionsMap();
+    }
+
+    // Explicit superuser safeguard (ADMIN role + is_superuser === true only; never hardcoded IDs)
+    if (resolved.is_superuser === true && resolved.role === ROLES.ADMIN) {
+      return this.getDefaultPermissions(ROLES.ADMIN);
+    }
+
     const defaults = this.getDefaultPermissions(resolved.role);
-    const custom = resolved.permissions || {};
+    const hasExplicitCustom =
+      resolved.permissions !== undefined &&
+      resolved.permissions !== null &&
+      typeof resolved.permissions === 'object';
+    const custom = hasExplicitCustom ? resolved.permissions : {};
     const merged = {};
 
     PERMISSION_MODULES.forEach(mod => {
-      merged[mod.id] = {
-        ...defaults[mod.id],
-        ...(custom[mod.id] || {})
-      };
+      merged[mod.id] = normalizeModuleFlags(
+        custom[mod.id],
+        hasExplicitCustom ? EMPTY_MODULE_PERMS : defaults[mod.id]
+      );
+    });
+
+    // Backend granular finance & admin modules evaluate fail-closed
+    // whenever an explicit permissions map is present (including empty {}).
+    [...GRANULAR_FINANCE_MODULES, ...GRANULAR_ADMIN_MODULES].forEach(modId => {
+      if (resolved.role === ROLES.TEACHER) {
+        merged[modId] = { ...EMPTY_MODULE_PERMS };
+      } else if (hasExplicitCustom) {
+        merged[modId] = normalizeModuleFlags(custom[modId], EMPTY_MODULE_PERMS);
+      } else {
+        merged[modId] = { ...defaults[modId] };
+      }
+    });
+
+    GRANULAR_ACADEMIC_MODULES.forEach(modId => {
+      if (hasExplicitCustom) {
+        merged[modId] = normalizeModuleFlags(custom[modId], EMPTY_MODULE_PERMS);
+      } else {
+        merged[modId] = { ...defaults[modId] };
+      }
     });
 
     // Enforce Teacher role safety ceiling: Teachers NEVER gain financial or admin-only capabilities
     if (resolved.role === ROLES.TEACHER) {
-      merged.payments = { view: false, add: false, edit: false, delete: false, import: false, print: false, export: false };
+      merged.payments = { ...EMPTY_MODULE_PERMS };
+      merged.fees = { ...EMPTY_MODULE_PERMS };
+      merged.income = { ...EMPTY_MODULE_PERMS };
+      merged.expenses = { ...EMPTY_MODULE_PERMS };
+      merged.settings = { ...EMPTY_MODULE_PERMS };
+      merged.classes.add = false;
+      merged.classes.edit = false;
+      merged.classes.delete = false;
+      merged.classes.import = false;
       merged.students.add = false;
       merged.students.edit = false;
       merged.students.delete = false;
@@ -91,18 +182,14 @@ export const Permissions = {
       merged.examinations.delete = false;
     }
 
-    // Primary Super Admin safeguard
-    if ((resolved.id === 'usr-1' || resolved.is_superuser) && resolved.role === ROLES.ADMIN) {
-      return this.getDefaultPermissions(ROLES.ADMIN);
-    }
-
     return merged;
   },
 
   hasPermission(user, module, action = 'view') {
     if (!user) return false;
     const resolved = this._resolveLatestUser(user);
-    if ((resolved.id === 'usr-1' || resolved.is_superuser) && resolved.role === ROLES.ADMIN) return true;
+    if (!resolved || (resolved.role !== ROLES.ADMIN && resolved.role !== ROLES.TEACHER)) return false;
+    if (resolved.is_superuser === true && resolved.role === ROLES.ADMIN) return true;
 
     const perms = this.getUserPermissions(resolved);
     if (!perms[module]) return false;
@@ -140,6 +227,45 @@ export const Permissions = {
 
   canManageClasses(user) {
     return this.isAdmin(user);
+  },
+
+  canViewAcademicYears(user) {
+    if (!user) return false;
+    if (this.isAdmin(user)) {
+      return this.hasPermission(user, 'settings', 'view') || this.hasPermission(user, 'classes', 'view');
+    }
+    if (this.isTeacher(user)) {
+      return this.hasPermission(user, 'classes', 'view');
+    }
+    return false;
+  },
+
+  canCreateAcademicYears(user) {
+    return this.isAdmin(user) && this.hasPermission(user, 'settings', 'add');
+  },
+
+  canEditAcademicYears(user) {
+    return this.isAdmin(user) && this.hasPermission(user, 'settings', 'edit');
+  },
+
+  canSetCurrentAcademicYear(user) {
+    return this.isAdmin(user) && this.hasPermission(user, 'settings', 'edit');
+  },
+
+  canCloseAcademicYear(user) {
+    return this.isAdmin(user) && this.hasPermission(user, 'settings', 'edit');
+  },
+
+  canDeleteAcademicYears(user) {
+    return this.isAdmin(user) && this.hasPermission(user, 'settings', 'delete');
+  },
+
+  canManageAcademicYears(user) {
+    return (
+      this.canCreateAcademicYears(user) ||
+      this.canEditAcademicYears(user) ||
+      this.canDeleteAcademicYears(user)
+    );
   },
 
   canManageSubjects(user) {
@@ -293,6 +419,9 @@ export const Permissions = {
       { id: 'subjects', label: 'Subjects', labelKey: 'nav.subjects', icon: 'book-open' },
       { id: 'teachers', label: 'Teachers', labelKey: 'nav.teachers', icon: 'users' }
     );
+    if (this.canViewAcademicYears(user)) {
+      adminItems.push({ id: 'academic-years', label: 'Academic Years', labelKey: 'nav.academicYears', icon: 'calendar-range' });
+    }
     if (this.hasPermission(user, 'attendance', 'view')) {
       adminItems.push({ id: 'attendance', label: 'Attendance', labelKey: 'nav.attendance', icon: 'clipboard-check' });
     }

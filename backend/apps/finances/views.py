@@ -9,6 +9,7 @@ Authoritative Specifications:
 """
 
 from decimal import Decimal
+from datetime import date, timedelta
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import permissions, status, viewsets
@@ -16,12 +17,14 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.accounts.permissions import HasModulePermission
+from apps.accounts.permissions import HasModulePermission, IsAuthenticatedActiveUser
+from apps.accounts.rbac import check_permission
 from apps.finances.models import (
     Expense,
     FeeStructure,
     Income,
     InvoiceItem,
+    MonthlyFeeStructure,
     StudentInvoice,
     StudentPayment,
 )
@@ -29,6 +32,7 @@ from apps.finances.serializers import (
     ExpenseSerializer,
     FeeStructureSerializer,
     IncomeSerializer,
+    MonthlyFeeStructureSerializer,
     PaymentProcessSerializer,
     PaymentRefundSerializer,
     PaymentReversalSerializer,
@@ -42,12 +46,114 @@ from apps.finances.services import (
     cancel_student_invoice,
     get_financial_overview,
     get_student_fee_ledger,
+    generate_monthly_fee_invoices,
 )
 
 
 # =========================================================================
 # Fee Structure ViewSet
 # =========================================================================
+
+
+class IsFeeAdministrator(permissions.BasePermission):
+    def has_permission(self, request, view):
+        return bool(request.user and request.user.is_authenticated and request.user.role == "ADMIN")
+
+
+class MonthlyFeeStructureViewSet(viewsets.ModelViewSet):
+    module_name = "fees"
+    permission_classes = [IsFeeAdministrator, HasModulePermission]
+    serializer_class = MonthlyFeeStructureSerializer
+    queryset = MonthlyFeeStructure.objects.select_related(
+        "classroom", "class_fee_structure", "school_fee_structure", "other_fee_structure", "monthly_fee_structure"
+    ).all()
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        class_id = self.request.query_params.get("classroom") or self.request.query_params.get("class_id")
+        if class_id:
+            queryset = queryset.filter(classroom_id=class_id)
+        academic_year = self.request.query_params.get("academic_year")
+        if academic_year:
+            queryset = queryset.filter(academic_year=academic_year)
+        return queryset
+
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            plan = serializer.save()
+        except DjangoValidationError as exc:
+            return Response({"detail": exc.messages}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(self.get_serializer(plan).data, status=status.HTTP_201_CREATED)
+
+    def update(self, request, *args, **kwargs):
+        partial = kwargs.pop("partial", False)
+        instance = self.get_object()
+        serializer = self.get_serializer(instance, data=request.data, partial=partial)
+        serializer.is_valid(raise_exception=True)
+        try:
+            plan = serializer.save()
+        except DjangoValidationError as exc:
+            return Response({"detail": exc.messages}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(self.get_serializer(plan).data)
+
+    def destroy(self, request, *args, **kwargs):
+        return Response(
+            {"detail": "Fee history is retained. Deactivate a fee structure instead."},
+            status=status.HTTP_405_METHOD_NOT_ALLOWED,
+        )
+
+    @action(detail=True, methods=["post"], url_path="deactivate")
+    def deactivate(self, request, pk=None):
+        plan = self.get_object()
+        if not plan.is_active:
+            return Response(self.get_serializer(plan).data)
+        end_date = date.today().replace(day=1) - timedelta(days=1)
+        plan.effective_to = end_date
+        plan.is_active = False
+        plan.save(update_fields=["effective_to", "is_active"])
+        for fee in [plan.monthly_fee_structure, plan.class_fee_structure, plan.school_fee_structure, plan.other_fee_structure]:
+            if fee:
+                fee.is_active = False
+                fee.save(update_fields=["is_active", "updated_at"])
+        return Response(self.get_serializer(plan).data)
+
+    @action(detail=True, methods=["post"], url_path="activate")
+    def activate(self, request, pk=None):
+        prior = self.get_object()
+        current_month = date.today().replace(day=1)
+        latest = self.get_queryset().filter(
+            classroom=prior.classroom, is_active=True, effective_to__isnull=True
+        ).order_by("-effective_from").first()
+        start_month = current_month
+        if latest and (latest.effective_from.year, latest.effective_from.month) >= (start_month.year, start_month.month):
+            next_index = latest.effective_from.year * 12 + latest.effective_from.month
+            start_month = date(next_index // 12, next_index % 12 + 1, 1)
+        if (start_month.year, start_month.month) <= (prior.effective_from.year, prior.effective_from.month):
+            next_index = prior.effective_from.year * 12 + prior.effective_from.month
+            start_month = date(next_index // 12, next_index % 12 + 1, 1)
+        serializer = self.get_serializer(data={
+            "classroom": str(prior.classroom_id),
+            "academic_year": prior.classroom.academic_year or prior.academic_year,
+            "effective_from": start_month.isoformat(),
+            "monthly_fee": str(prior.monthly_fee),
+            "currency": prior.currency,
+        })
+        serializer.is_valid(raise_exception=True)
+        try:
+            plan = serializer.save()
+        except DjangoValidationError as exc:
+            return Response({"detail": exc.messages}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(self.get_serializer(plan).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=False, methods=["post"], url_path="generate-monthly-invoices")
+    def generate_monthly_invoices(self, request):
+        try:
+            result = generate_monthly_fee_invoices(month=request.data.get("month"))
+        except DjangoValidationError as exc:
+            return Response({"detail": exc.messages}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(result, status=status.HTTP_200_OK)
 
 
 class FeeStructureViewSet(viewsets.ModelViewSet):
@@ -283,23 +389,76 @@ class StudentFeeLedgerView(APIView):
         return Response({"ledger": ledger_data, "count": len(ledger_data)})
 
 
+class HasAnyFinancialOverviewPermission(permissions.BasePermission):
+    """
+    Allows active ADMIN users who hold at least one financial overview viewing
+    permission (`payments.can_view`, `income.can_view`, or `expenses.can_view`).
+    TEACHER users and ADMINs lacking all financial overview permissions are denied (403).
+    """
+
+    def has_permission(self, request, view):
+        user = request.user
+        if not IsAuthenticatedActiveUser().has_permission(request, view):
+            return False
+        if getattr(user, "role", "TEACHER") != "ADMIN":
+            return False
+        return any(
+            check_permission(user, module, "can_view")
+            for module in ("payments", "income", "expenses")
+        )
+
+
 class FinancialOverviewView(APIView):
     """
     Endpoint for school-wide financial overview (fee collections, income, expenses, net balance).
-    Protected by RBAC: module 'payments'.
+    Protected by granular RBAC across `payments`, `income`, and `expenses`:
+    only fields corresponding to modules the user is authorized to view are returned.
     """
 
-    module_name = "payments"
-    permission_classes = [HasModulePermission]
+    permission_classes = [HasAnyFinancialOverviewPermission]
 
     def get(self, request):
+        user = request.user
+        can_view_payments = check_permission(user, "payments", "can_view")
+        can_view_income = check_permission(user, "income", "can_view")
+        can_view_expenses = check_permission(user, "expenses", "can_view")
+
         month = request.query_params.get("month")
         start_date = request.query_params.get("start_date")
         end_date = request.query_params.get("end_date")
-        overview = get_financial_overview(
-            month=month, start_date=start_date, end_date=end_date
-        )
-        return Response(overview)
+        academic_year = request.query_params.get("academic_year")
+        class_id = request.query_params.get("class_id")
+
+        try:
+            overview = get_financial_overview(
+                month=month,
+                start_date=start_date,
+                end_date=end_date,
+                academic_year=academic_year,
+                class_id=class_id,
+            )
+        except DjangoValidationError as exc:
+            msg = exc.message if hasattr(exc, "message") else (
+                exc.messages if hasattr(exc, "messages") else str(exc)
+            )
+            return Response({"detail": msg}, status=status.HTTP_400_BAD_REQUEST)
+
+        filtered = {}
+        if can_view_payments:
+            filtered["student_fee_collections"] = overview["student_fee_collections"]
+            filtered["gross_student_fees"] = overview["gross_student_fees"]
+            filtered["total_reversals"] = overview["total_reversals"]
+            filtered["total_refunds"] = overview["total_refunds"]
+        if can_view_income:
+            filtered["other_income"] = overview["other_income"]
+        if can_view_payments and can_view_income:
+            filtered["total_income"] = overview["total_income"]
+        if can_view_expenses:
+            filtered["total_expenses"] = overview["total_expenses"]
+        if can_view_payments and can_view_income and can_view_expenses:
+            filtered["net_balance"] = overview["net_balance"]
+
+        return Response(filtered)
 
 
 class ReceiptLookupView(APIView):

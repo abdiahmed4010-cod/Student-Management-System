@@ -7,7 +7,7 @@
  * - Current user profile and effective permissions sync (/api/v1/auth/me/).
  * - Secure logout with refresh token blacklisting (/api/v1/auth/logout/).
  * - Password recovery integration.
- * - Graceful fallback support for offline demo environments.
+ * - Backend-authoritative authentication with fail-closed profile validation.
  *
  * Authoritative Specifications:
  * - documentation/phase-1/FRONTEND_API_MAPPING.md (Section 2.1)
@@ -18,10 +18,43 @@ import { ApiClient, API, ApiError } from './api.js';
 import { Storage } from './storage.js';
 import { Data } from './data.js';
 
+const VALID_ROLES = new Set(['ADMIN', 'TEACHER']);
+
+function buildValidatedSessionUser(userObj, fallbackEmail = '') {
+  if (!userObj || typeof userObj !== 'object') return null;
+  const role = userObj.role;
+  if (!VALID_ROLES.has(role)) return null;
+  if (!userObj.id) return null;
+  if (userObj.is_active === false || userObj.status === 'Deactivated') return null;
+  const isSuperuser = role === 'ADMIN' && Boolean(userObj.is_superuser);
+  const rawPerms = userObj.effective_permissions ?? userObj.permissions;
+  const permissions = rawPerms && typeof rawPerms === 'object' ? rawPerms : {};
+
+  return {
+    id: userObj.id,
+    fullName: userObj.fullName || userObj.full_name || fallbackEmail,
+    email: userObj.email || fallbackEmail,
+    role,
+    status: userObj.status || 'Active',
+    is_superuser: isSuperuser,
+    teacherId: userObj.teacherId || (userObj.teacher ? (userObj.teacher.id || String(userObj.teacher)) : ''),
+    permissions,
+    loginAt: new Date().toISOString(),
+  };
+}
+
 export const Auth = {
+  clearLocalSession() {
+    ApiClient.clearTokens();
+    Storage.remove(Storage.KEYS.SESSION);
+    Data.clearFinancialCache();
+    Data.clearAcademicYearCache();
+    Data.clearAcademicCache();
+  },
+
   getCurrentUser() {
     const session = Storage.get(Storage.KEYS.SESSION, null);
-    if (!session) return null;
+    if (!session || !VALID_ROLES.has(session.role)) return null;
 
     // Attach enriched teacher details if user is a teacher
     if (session.role === 'TEACHER') {
@@ -47,13 +80,20 @@ export const Auth = {
     }
 
     try {
-      // 1. Attempt Real Backend JWT Authentication
+      // 1. Attempt Real Backend JWT Authentication (refresh token stored in HttpOnly cookie)
       const tokenData = await API.auth.login(cleanEmail, cleanPass);
+      if (!tokenData || typeof tokenData.access !== 'string' || !tokenData.access.trim()) {
+        this.clearLocalSession();
+        return {
+          success: false,
+          error: 'Authentication failed: invalid credential response from server.',
+        };
+      }
 
-      // Save JWT Tokens
-      ApiClient.setTokens(tokenData.access, tokenData.refresh);
+      // Hold short-lived access token strictly in memory (never write refresh/access to localStorage)
+      ApiClient.setAccessToken(tokenData.access);
 
-      // Extract User Data
+      // Extract & verify authoritative user profile (fail closed — NEVER default missing profile to ADMIN)
       let userObj = tokenData.user;
       if (!userObj) {
         try {
@@ -63,17 +103,19 @@ export const Auth = {
         }
       }
 
-      const sessionData = {
-        id: userObj ? userObj.id : 'usr-session',
-        fullName: userObj ? (userObj.fullName || userObj.full_name) : cleanEmail,
-        email: userObj ? userObj.email : cleanEmail,
-        role: userObj ? userObj.role : 'ADMIN',
-        status: userObj ? userObj.status : 'Active',
-        teacherId: userObj ? (userObj.teacherId || (userObj.teacher ? userObj.teacher.id : '')) : '',
-        permissions: userObj ? (userObj.effective_permissions || userObj.permissions || {}) : {},
-        loginAt: new Date().toISOString(),
-      };
+      const sessionData = buildValidatedSessionUser(userObj, cleanEmail);
+      if (!sessionData) {
+        this.clearLocalSession();
+        return {
+          success: false,
+          error: 'Unable to verify your account profile or role. Please contact an administrator.',
+        };
+      }
 
+      // Clear any previous user's cached financial, academic-year & academic data before establishing the new session
+      Data.clearFinancialCache();
+      Data.clearAcademicYearCache();
+      Data.clearAcademicCache();
       Storage.set(Storage.KEYS.SESSION, sessionData);
 
       if (rememberMe) {
@@ -84,79 +126,79 @@ export const Auth = {
 
       return { success: true, user: sessionData };
     } catch (apiErr) {
-      // If network is completely unreachable (e.g. offline preview without backend running),
-      // allow fallback to local demo credentials for preview resilience.
+      this.clearLocalSession();
+      // Backend authentication is strictly authoritative; offline password fallback is prohibited.
       if (apiErr.status === 0) {
-        const users = Data.getUsers();
-        let user = users.find((u) => u.email.toLowerCase() === cleanEmail);
-
-        if (!user) {
-          if (cleanEmail === 'admin@alimaama.demo' || cleanEmail === 'admin@studently.demo') {
-            user = users.find((u) => u.role === 'ADMIN');
-          } else if (cleanEmail === 'teacher@alimaama.demo' || cleanEmail === 'teacher@studently.demo') {
-            user = users.find((u) => u.role === 'TEACHER');
-          }
-        }
-
-        if (user && user.password === cleanPass && user.status !== 'Deactivated') {
-          const sessionData = {
-            id: user.id,
-            fullName: user.fullName,
-            email: user.email,
-            role: user.role,
-            teacherId: user.teacherId || '',
-            permissions: user.permissions || {},
-            loginAt: new Date().toISOString(),
-          };
-          Storage.set(Storage.KEYS.SESSION, sessionData);
-          if (rememberMe) {
-            localStorage.setItem('alimaama_remembered_email', cleanEmail);
-          }
-          return { success: true, user: sessionData };
-        }
+        return {
+          success: false,
+          error: 'Unable to reach the AL-IMAAMA backend server. Please verify your connection or ensure backend services are operational.',
+        };
       }
 
-      return { success: false, error: apiErr.message || 'Invalid credentials. Check email and password.' };
+      return {
+        success: false,
+        error: apiErr.message || 'Invalid credentials. Check email and password.',
+      };
+    }
+  },
+
+  async restoreSession() {
+    if (!this.isAuthenticated()) return false;
+    if (API.hasToken()) return true;
+    try {
+      await ApiClient.refreshToken();
+      const user = await this.refreshCurrentUser();
+      return !!user;
+    } catch {
+      this.clearLocalSession();
+      return false;
     }
   },
 
   async logout() {
+    let serverRevoked = false;
+    let warning = null;
     try {
-      const refresh = ApiClient.getRefreshToken();
-      if (refresh) {
-        await API.auth.logout(refresh);
+      const res = await API.auth.logout();
+      serverRevoked = Boolean(res && res.success !== false && res.revoked !== false);
+      if (!serverRevoked) {
+        warning = (res && res.detail) || 'Local session cleared, but server token revocation could not be confirmed.';
       }
-    } catch {
-      // Ignore network errors on logout
+    } catch (err) {
+      serverRevoked = false;
+      warning = err?.message || 'Local session cleared, but server token revocation failed.';
     } finally {
-      ApiClient.clearTokens();
-      Storage.remove(Storage.KEYS.SESSION);
+      this.clearLocalSession();
     }
-    return true;
+    return { success: true, serverRevoked, warning };
   },
 
   async refreshCurrentUser() {
     try {
       const user = await API.auth.getCurrentUser();
-      if (user) {
-        const session = Storage.get(Storage.KEYS.SESSION, {}) || {};
-        const updated = {
-          ...session,
-          id: user.id,
-          fullName: user.fullName || user.full_name,
-          email: user.email,
-          role: user.role,
-          status: user.status,
-          teacherId: user.teacherId || '',
-          permissions: user.effective_permissions || {},
-        };
-        Storage.set(Storage.KEYS.SESSION, updated);
-        return updated;
+      const validated = buildValidatedSessionUser(user);
+      if (!validated) {
+        this.clearLocalSession();
+        return null;
       }
-    } catch {
-      // Retain current session on failure
+      const session = Storage.get(Storage.KEYS.SESSION, {}) || {};
+      const updated = {
+        ...session,
+        ...validated,
+        loginAt: session.loginAt || validated.loginAt,
+      };
+      Storage.set(Storage.KEYS.SESSION, updated);
+      Data.pruneUnauthorizedFinancialCache(updated);
+      Data.pruneUnauthorizedAcademicYearCache(updated);
+      return updated;
+    } catch (err) {
+      if (err && (err.status === 401 || err.status === 403)) {
+        this.clearLocalSession();
+        return null;
+      }
+      // Retain existing validated session only on transient network failure
+      return this.getCurrentUser();
     }
-    return this.getCurrentUser();
   },
 
   getRememberedEmail() {
@@ -167,44 +209,126 @@ export const Auth = {
     );
   },
 
-  async requestPasswordReset(email) {
-    const cleanEmail = (email || '').trim().toLowerCase();
+  async changePassword(currentPassword, newPassword, confirmPassword) {
+    const cur = String(currentPassword || '');
+    const next = String(newPassword || '');
+    const conf = confirmPassword !== undefined ? String(confirmPassword) : next;
+
+    if (!cur) {
+      return { success: false, error: 'Current password is required.' };
+    }
+    if (!next || next.length < 8) {
+      return { success: false, error: 'New password must be at least 8 characters long.' };
+    }
+    if (next !== conf) {
+      return { success: false, error: 'New password and confirmation do not match.' };
+    }
+    if (cur === next) {
+      return { success: false, error: 'New password must be different from the current password.' };
+    }
+    if (!API.hasToken()) {
+      return { success: false, error: 'A backend login session is required to change your password. Please sign in again.' };
+    }
+
     try {
-      const res = await API.auth.requestPasswordReset(cleanEmail);
+      const res = await API.auth.changePassword(cur, next, conf);
       return {
         success: true,
-        message: res.message || `Password reset link dispatched to ${cleanEmail}.`,
-        email: cleanEmail,
+        message: res?.detail || 'Your password has been updated successfully.',
       };
     } catch (err) {
-      // Fallback for demo preview
-      const user = Data.getUserByEmail(cleanEmail);
-      if (!user) {
-        return { success: false, error: 'No account registered with that email address.' };
-      }
       return {
-        success: true,
-        message: `A password reset link has been dispatched to ${cleanEmail}. In this preview, you can proceed to Reset Password directly.`,
-        email: cleanEmail,
+        success: false,
+        error: err?.message || 'Unable to update password. Please verify your current password and try again.',
       };
     }
   },
 
-  async resetPassword(email, newPassword) {
-    if (!newPassword || newPassword.length < 6) {
-      return { success: false, error: 'Password must be at least 6 characters long.' };
+  async requestPasswordReset(email) {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    if (!cleanEmail) {
+      return { success: false, error: 'Please enter your email address.' };
     }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return { success: false, error: 'Please enter a valid email address.' };
+    }
+
     try {
-      await API.auth.resetPasswordConfirm('demo-token', newPassword);
-      return { success: true };
-    } catch {
-      // Fallback update in local storage
-      const user = Data.getUserByEmail(email);
-      if (!user) {
-        return { success: false, error: 'Invalid email address.' };
+      const res = await API.auth.requestPasswordReset(cleanEmail);
+      return {
+        success: true,
+        message:
+          res?.detail ||
+          'If an eligible account exists for this email, password reset instructions will be sent.',
+      };
+    } catch (err) {
+      if (err?.status === 0) {
+        return {
+          success: false,
+          error:
+            'Unable to reach the AL-IMAAMA backend server. Please verify your connection and try again.',
+        };
       }
-      const updated = Data.updateUser(user.id, { ...user, password: newPassword });
-      return { success: !!updated };
+      return {
+        success: false,
+        status: err?.status || 0,
+        error:
+          err?.message ||
+          'Unable to process your password reset request right now. Please try again later.',
+      };
     }
   },
+
+  async confirmPasswordReset(uid, token, newPassword, confirmPassword) {
+    const cleanUid = String(uid || '').trim();
+    const cleanToken = String(token || '').trim();
+    const next = String(newPassword || '');
+    const conf = confirmPassword !== undefined ? String(confirmPassword) : '';
+
+    if (!cleanUid || !cleanToken) {
+      return {
+        success: false,
+        invalidLink: true,
+        error: 'This password reset link is invalid or has expired. Please request a new password reset.',
+      };
+    }
+    if (!next || next.length < 8) {
+      return { success: false, error: 'New password must be at least 8 characters long.' };
+    }
+    if (next !== conf) {
+      return { success: false, error: 'New password and confirmation do not match.' };
+    }
+
+    try {
+      const res = await API.auth.confirmPasswordReset(cleanUid, cleanToken, next, conf);
+      this.clearLocalSession();
+      return {
+        success: true,
+        message:
+          res?.detail ||
+          'Your password has been reset successfully. You can now sign in with your new password.',
+      };
+    } catch (err) {
+      if (err?.status === 0) {
+        return {
+          success: false,
+          error:
+            'Unable to reach the AL-IMAAMA backend server. Please verify your connection and try again.',
+        };
+      }
+      return {
+        success: false,
+        status: err?.status || 0,
+        error:
+          err?.message ||
+          'Unable to reset your password. The link may be invalid or expired.',
+      };
+    }
+  },
+
+  async resetPassword(uid, token, newPassword, confirmPassword) {
+    return this.confirmPasswordReset(uid, token, newPassword, confirmPassword);
+  },
 };
+
+ApiClient.setAuthFailureHandler(() => Auth.clearLocalSession());

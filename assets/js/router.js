@@ -7,8 +7,9 @@ import { Auth } from './auth.js';
 import { Data } from './data.js';
 import { Storage } from './storage.js';
 import { Permissions } from './permissions.js';
-import { Components } from './components.js';
+import { Components, escapeHtml, sanitizeUrl } from './components.js';
 import { I18n } from './i18n.js';
+import { Synchronization } from './synchronization.js';
 
 // Module view imports
 import { DashboardView } from './dashboard.js';
@@ -27,11 +28,15 @@ import { UsersView } from './users.js';
 import { SettingsView } from './settings.js';
 import { AttendanceHistoryView } from './attendance-history.js';
 import { MarksHistoryView } from './marks-history.js';
+import { AcademicYearsView } from './academic-years.js';
+import { LandingView } from './landing.js';
 
 const ROUTE_CONFIG = {
   'dashboard': { view: DashboardView, labelKey: 'nav.dashboard', adminOnly: false },
   'students': { view: StudentsView, labelKey: 'nav.students', adminOnly: false, permModule: 'students' },
   'classes': { view: ClassesView, labelKey: 'nav.classes', adminOnly: true },
+  'academic-years': { view: AcademicYearsView, labelKey: 'nav.academicYears', adminOnly: true },
+  'settings/academic-years': { view: AcademicYearsView, labelKey: 'nav.academicYears', adminOnly: true },
   'subjects': { view: SubjectsView, labelKey: 'nav.subjects', adminOnly: true },
   'teachers': { view: TeachersView, labelKey: 'nav.teachers', adminOnly: true },
   'attendance': { view: AttendanceView, labelKey: 'nav.attendance', adminOnly: false, permModule: 'attendance' },
@@ -59,10 +64,30 @@ export const Router = {
       if (shell) {
         shell.remove(); // Force shell re-render with new translated labels and RTL layout
       }
+      const landing = document.getElementById('landing-page-root');
+      if (landing) {
+        landing.remove(); // Force landing re-render with new translated labels and RTL layout
+      }
       this.handleRoute();
     });
 
     this.handleRoute();
+  },
+
+  refreshCurrentView() {
+    const config = ROUTE_CONFIG[this.currentRoute];
+    const contentArea = document.getElementById('main-content-viewport');
+    if (!config || !contentArea) return;
+    const active = document.activeElement;
+    const focusId = active?.id;
+    const selection = typeof active?.selectionStart === 'number' ? [active.selectionStart, active.selectionEnd] : null;
+    contentArea.innerHTML = '';
+    config.view.render(contentArea);
+    if (focusId) {
+      const replacement = document.getElementById(focusId);
+      replacement?.focus({ preventScroll: true });
+      if (selection && replacement?.setSelectionRange) replacement.setSelectionRange(...selection);
+    }
   },
 
   navigate(route) {
@@ -73,11 +98,17 @@ export const Router = {
     const rawHash = window.location.hash.replace(/^#/, '').trim();
     const [routePart, queryString = ''] = rawHash.split('?');
     let hash = routePart;
-    if (!hash) hash = Auth.isAuthenticated() ? 'dashboard' : 'login';
+
+    // Public school website landing page sections (accessible without authentication)
+    const landingSections = ['', 'home', 'landing', 'top', 'about', 'academics', 'why-us', 'news', 'gallery', 'contact'];
+    if (landingSections.includes(hash)) {
+      this.renderLandingScreen(hash);
+      return;
+    }
 
     // Handle authentication screens
     if (hash === 'login' || hash === 'forgot-password' || hash === 'reset-password') {
-      this.renderAuthScreen(hash);
+      this.renderAuthScreen(hash, queryString);
       return;
     }
 
@@ -110,7 +141,19 @@ export const Router = {
       return;
     }
 
+    if ((hash === 'academic-years' || hash === 'settings/academic-years') && !Permissions.canViewAcademicYears(user)) {
+      Components.showToast('Access denied: Your account does not have permission to view academic years.', 'warning', 3500);
+      this.navigate('dashboard');
+      return;
+    }
+
     // Direct URL Query Parameter Authorization (classId, subjectId, report category)
+    if (hash === 'examinations') {
+      const params = queryString ? new URLSearchParams(queryString) : null;
+      const reqExamType = params ? params.get('examType') : null;
+      ExaminationsView.resetExamType(reqExamType || 'Midterm');
+    }
+
     if (queryString) {
       const params = new URLSearchParams(queryString);
       if (hash === 'examinations') {
@@ -177,6 +220,8 @@ export const Router = {
       config.view.render(contentArea);
     }
 
+    Synchronization.refreshForRoute(hash);
+
     window.scrollTo(0, 0);
   },
 
@@ -224,7 +269,7 @@ export const Router = {
                   ${Permissions.isAdmin(user) ? I18n.t('users.adminRole', 'Administrator') : I18n.t('users.teacherRole', 'Teacher')}
                 </span>
               </div>
-              <span class="text-[10px] uppercase font-bold text-amber-300/80 tracking-wider font-mono sidebar-expanded-text ${isCollapsed ? 'hidden' : ''}">${user.role}</span>
+              <span class="text-[10px] uppercase font-bold text-amber-300/80 tracking-wider font-mono sidebar-expanded-text ${isCollapsed ? 'hidden' : ''}">${escapeHtml(user.role)}</span>
             </div>
 
             <!-- Navigation Links List with Floating Tooltips -->
@@ -232,17 +277,17 @@ export const Router = {
               ${navItems.map(item => `
                 <div class="relative nav-item-wrapper group">
                   <a 
-                    href="#${item.id}" 
-                    id="nav-${item.id}"
+                    href="${escapeHtml(sanitizeUrl(`#${item.id}`))}" 
+                    id="nav-${escapeHtml(item.id)}"
                     class="nav-link flex items-center ${isCollapsed ? 'justify-center px-2 py-3' : 'gap-3 px-3 py-2.5'} rounded-xl text-xs font-medium text-blue-100 hover:bg-white/10 hover:text-white transition-colors"
-                    title="${I18n.t(item.labelKey, item.label)}"
+                    title="${escapeHtml(I18n.t(item.labelKey, item.label))}"
                   >
                     <span class="shrink-0 text-current opacity-90">${Components.icon(item.icon, 'w-4 h-4')}</span>
-                    <span class="truncate sidebar-expanded-text ${isCollapsed ? 'hidden' : ''}">${I18n.t(item.labelKey, item.label)}</span>
+                    <span class="truncate sidebar-expanded-text ${isCollapsed ? 'hidden' : ''}">${escapeHtml(I18n.t(item.labelKey, item.label))}</span>
                   </a>
                   <!-- Floating Tooltip for Collapsed Sidebar -->
                   <div class="sidebar-tooltip hidden ${isCollapsed ? 'group-hover:block' : ''} absolute ${isRtl ? 'right-full mr-2.5' : 'left-full ml-2.5'} top-1/2 -translate-y-1/2 px-2.5 py-1 bg-blue-950 text-white border border-amber-400/50 text-[11px] font-semibold rounded-md shadow-lg whitespace-nowrap z-50 pointer-events-none">
-                    ${I18n.t(item.labelKey, item.label)}
+                    ${escapeHtml(I18n.t(item.labelKey, item.label))}
                   </div>
                 </div>
               `).join('')}
@@ -252,16 +297,16 @@ export const Router = {
           <!-- Sidebar Footer User Profile & Logout -->
           <div class="p-3.5 border-t border-white/15 bg-blue-950/60">
             <div class="flex items-center justify-between gap-2">
-              <div class="flex items-center gap-2.5 truncate" title="${user.fullName} (${user.email})">
+              <div class="flex items-center gap-2.5 truncate" title="${escapeHtml(user.fullName)} (${escapeHtml(user.email)})">
                 <div class="w-8 h-8 rounded-full bg-blue-600 text-white border border-amber-400/70 font-bold flex items-center justify-center text-xs shrink-0 shadow-xs">
-                  ${user.fullName.charAt(0)}
+                  ${escapeHtml((user.fullName || '?').charAt(0))}
                 </div>
                 <div class="truncate sidebar-expanded-text ${isCollapsed ? 'hidden' : ''}">
-                  <p class="text-xs font-semibold text-white truncate leading-tight">${user.fullName}</p>
-                  <p class="text-[11px] text-blue-200 truncate leading-tight">${user.email}</p>
+                  <p class="text-xs font-semibold text-white truncate leading-tight">${escapeHtml(user.fullName)}</p>
+                  <p class="text-[11px] text-blue-200 truncate leading-tight">${escapeHtml(user.email)}</p>
                 </div>
               </div>
-              <button id="logout-btn" class="p-1.5 text-blue-200 hover:text-amber-300 hover:bg-white/10 rounded-lg transition-colors shrink-0" title="${I18n.t('common.logout', 'Sign Out')}">
+              <button id="logout-btn" class="p-1.5 text-blue-200 hover:text-amber-300 hover:bg-white/10 rounded-lg transition-colors shrink-0" title="${escapeHtml(I18n.t('common.logout', 'Sign Out'))}">
                 ${Components.icon('log-out', 'w-4 h-4')}
               </button>
             </div>
@@ -271,10 +316,10 @@ export const Router = {
         <!-- Right Side Main Canvas (or Left in RTL) -->
         <div 
           id="main-layout-container" 
-          class="flex-1 ${isCollapsed ? (isRtl ? 'lg:pr-20 sidebar-collapsed' : 'lg:pl-20 sidebar-collapsed') : (isRtl ? 'lg:pr-64' : 'lg:pl-64')} flex flex-col min-h-screen transition-all duration-300"
+          class="flex-1 min-w-0 ${isCollapsed ? (isRtl ? 'lg:pr-20 sidebar-collapsed' : 'lg:pl-20 sidebar-collapsed') : (isRtl ? 'lg:pr-64' : 'lg:pl-64')} flex flex-col min-h-screen transition-all duration-300"
         >
           <!-- Topbar Application Header -->
-          <header id="app-header" class="h-16 bg-white border-b border-slate-200 border-t-2 border-t-amber-500 px-4 sm:px-6 flex items-center justify-between sticky top-0 z-20">
+          <header id="app-header" class="h-16 min-w-0 bg-white border-b border-slate-200 border-t-2 border-t-amber-500 px-4 sm:px-6 flex items-center justify-between sticky top-0 z-20">
             <div class="flex items-center gap-2.5 sm:gap-3 min-w-0">
               <!-- Mobile Drawer Toggle Button -->
               <button id="open-mobile-nav-btn" class="lg:hidden p-2 text-blue-900 hover:bg-blue-50 rounded-lg transition-colors shrink-0" title="Open Navigation Menu">
@@ -298,6 +343,7 @@ export const Router = {
                 </a>
                 <span class="text-slate-300 hidden sm:inline">/</span>
                 <span id="breadcrumb-current-page" class="font-semibold text-slate-900 truncate">Dashboard</span>
+                <span id="sync-status" data-state="current" role="status" aria-live="polite" class="hidden md:inline text-[10px] text-slate-400 whitespace-nowrap">Up to date</span>
               </div>
             </div>
 
@@ -311,7 +357,7 @@ export const Router = {
                   title="Switch Language"
                 >
                   <span class="text-blue-700">${Components.icon('globe', 'w-3.5 h-3.5')}</span>
-                  <span class="font-bold font-mono uppercase">${currentLang}</span>
+                  <span class="font-bold font-mono uppercase">${escapeHtml(currentLang)}</span>
                   <span class="text-blue-500">${Components.icon('chevron-down', 'w-3 h-3')}</span>
                 </button>
 
@@ -321,11 +367,11 @@ export const Router = {
                 >
                   ${availableLangs.map(l => `
                     <button 
-                      class="lang-option-btn w-full text-left px-3 py-2 flex items-center justify-between hover:bg-slate-50 transition-colors ${currentLang === l.code ? 'text-blue-700 font-bold bg-blue-50/60' : 'text-slate-700'}"
-                      data-lang="${l.code}"
+                      class="lang-option-btn w-full text-start px-3 py-2 flex items-center justify-between hover:bg-slate-50 transition-colors ${currentLang === l.code ? 'text-blue-700 font-bold bg-blue-50/60' : 'text-slate-700'}"
+                      data-lang="${escapeHtml(l.code)}"
                     >
-                      <span>${l.label}</span>
-                      <span class="text-[10px] font-mono px-1 py-0.5 rounded ${currentLang === l.code ? 'bg-blue-100 text-blue-800' : 'bg-slate-100 text-slate-500'}">${l.short}</span>
+                      <span>${escapeHtml(l.label)}</span>
+                      <span class="text-[10px] font-mono px-1 py-0.5 rounded ${currentLang === l.code ? 'bg-blue-100 text-blue-800' : 'bg-slate-100 text-slate-500'}">${escapeHtml(l.short)}</span>
                     </button>
                   `).join('')}
                 </div>
@@ -334,11 +380,17 @@ export const Router = {
               <!-- Date indicator -->
               <div class="hidden md:flex items-center gap-2 px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-700 whitespace-nowrap">
                 <span class="text-blue-700">${Components.icon('calendar', 'w-3.5 h-3.5')}</span>
-                <span class="tabular-nums">${new Date().toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}</span>
+                <span class="tabular-nums">${escapeHtml(new Date().toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }))}</span>
               </div>
 
+              <!-- Public Website Link -->
+              <a href="#" class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-blue-50 hover:bg-blue-100 border border-blue-200/70 rounded-lg text-xs font-semibold text-blue-900 transition-colors whitespace-nowrap" title="${escapeHtml(I18n.t('userMenu.viewWebsite', 'View Public School Website'))}">
+                <span class="text-blue-700">${Components.icon('globe', 'w-3.5 h-3.5')}</span>
+                <span class="hidden lg:inline">${escapeHtml(I18n.t('userMenu.viewWebsite', 'School Website'))}</span>
+              </a>
+
               ${Permissions.isAdmin(user) ? `
-                <a href="#settings" class="hidden sm:flex p-1.5 text-blue-900 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors" title="${I18n.t('nav.settings', 'Settings')}">
+                <a href="#settings" class="hidden sm:flex p-1.5 text-blue-900 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors" title="${escapeHtml(I18n.t('nav.settings', 'Settings'))}">
                   ${Components.icon('settings', 'w-4 h-4')}
                 </a>
               ` : ''}
@@ -348,46 +400,74 @@ export const Router = {
                 <button
                   id="user-menu-btn"
                   class="flex items-center gap-2 px-2 py-1 rounded-lg border border-slate-200 bg-white hover:border-amber-400 hover:bg-slate-50 transition-colors"
-                  title="${user.fullName}"
+                  title="${escapeHtml(user.fullName)}"
                 >
                   <div class="w-7 h-7 rounded-full bg-blue-900 text-white border border-amber-400/70 font-bold flex items-center justify-center text-xs shrink-0">
-                    ${user.fullName.charAt(0).toUpperCase()}
+                    ${escapeHtml((user.fullName || '?').charAt(0).toUpperCase())}
                   </div>
-                  <div class="hidden sm:block text-left leading-tight">
-                    <span class="block text-xs font-semibold text-slate-900 max-w-[110px] truncate">${user.fullName}</span>
-                    <span class="block text-[10px] font-bold text-amber-600 uppercase">${user.role}</span>
+                  <div class="hidden sm:block text-start leading-tight">
+                    <span class="block text-xs font-semibold text-slate-900 max-w-[110px] truncate">${escapeHtml(user.fullName)}</span>
+                    <span class="block text-[10px] font-bold text-amber-600 uppercase">${escapeHtml(user.role)}</span>
                   </div>
                   <span class="text-slate-400">${Components.icon('chevron-down', 'w-3.5 h-3.5')}</span>
                 </button>
 
                 <div
                   id="user-dropdown-menu"
-                  class="hidden absolute ${isRtl ? 'left-0' : 'right-0'} mt-1.5 w-56 bg-white border border-slate-200 rounded-xl shadow-lg py-1.5 z-50 text-xs"
+                  class="hidden absolute ${isRtl ? 'left-0' : 'right-0'} mt-1.5 w-60 bg-white border border-slate-200 rounded-xl shadow-lg py-1.5 z-50 text-xs"
                 >
                   <div class="px-3.5 py-2 border-b border-slate-100">
-                    <p class="font-bold text-slate-900 truncate">${user.fullName}</p>
-                    <p class="text-[11px] text-slate-500 font-mono truncate">${user.email}</p>
+                    <p class="font-bold text-slate-900 truncate">${escapeHtml(user.fullName)}</p>
+                    <p class="text-[11px] text-slate-500 font-mono truncate">${escapeHtml(user.email)}</p>
                   </div>
-                  <button id="menu-my-profile" class="w-full text-left px-3.5 py-2 flex items-center gap-2.5 text-slate-700 hover:bg-slate-50 transition-colors">
+
+                  <!-- Synchronized Language Selector inside User Dropdown -->
+                  <div class="px-3.5 py-2.5 border-b border-slate-100 bg-slate-50/80">
+                    <div class="flex items-center justify-between mb-1.5 text-slate-600 text-[11px] font-bold">
+                      <span class="flex items-center gap-1.5">
+                        <span class="text-blue-700">${Components.icon('globe', 'w-3.5 h-3.5')}</span>
+                        <span>${escapeHtml(I18n.t('userMenu.language', 'Language'))}</span>
+                      </span>
+                      <span class="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-100 text-blue-900 uppercase">${escapeHtml(currentLang)}</span>
+                    </div>
+                    <div class="grid grid-cols-3 gap-1">
+                      ${availableLangs.map(l => `
+                        <button
+                          type="button"
+                          class="menu-lang-btn px-2 py-1.5 rounded-lg text-center font-semibold text-[11px] transition-all ${currentLang === l.code ? 'bg-blue-900 text-white shadow-xs' : 'bg-white hover:bg-blue-50 text-slate-700 border border-slate-200'}"
+                          data-lang="${escapeHtml(l.code)}"
+                          title="${escapeHtml(l.label)}"
+                        >
+                          ${escapeHtml(l.short)}
+                        </button>
+                      `).join('')}
+                    </div>
+                  </div>
+
+                  <a href="#" class="w-full text-start px-3.5 py-2 flex items-center gap-2.5 text-slate-700 hover:bg-slate-50 transition-colors">
+                    <span class="text-slate-400">${Components.icon('globe', 'w-4 h-4')}</span>
+                    <span>${I18n.t('userMenu.viewWebsite', 'View Public School Website')}</span>
+                  </a>
+                  <button id="menu-my-profile" class="w-full text-start px-3.5 py-2 flex items-center gap-2.5 text-slate-700 hover:bg-slate-50 transition-colors">
                     <span class="text-slate-400">${Components.icon('user', 'w-4 h-4')}</span>
                     <span>${I18n.t('userMenu.myProfile', 'My Profile')}</span>
                   </button>
-                  <button id="menu-change-password" class="w-full text-left px-3.5 py-2 flex items-center gap-2.5 text-slate-700 hover:bg-slate-50 transition-colors">
+                  <button id="menu-change-password" class="w-full text-start px-3.5 py-2 flex items-center gap-2.5 text-slate-700 hover:bg-slate-50 transition-colors">
                     <span class="text-slate-400">${Components.icon('key', 'w-4 h-4')}</span>
                     <span>${I18n.t('userMenu.changePassword', 'Change Password')}</span>
                   </button>
-                  <button id="menu-account-info" class="w-full text-left px-3.5 py-2 flex items-center gap-2.5 text-slate-700 hover:bg-slate-50 transition-colors">
+                  <button id="menu-account-info" class="w-full text-start px-3.5 py-2 flex items-center gap-2.5 text-slate-700 hover:bg-slate-50 transition-colors">
                     <span class="text-slate-400">${Components.icon('info', 'w-4 h-4')}</span>
                     <span>${I18n.t('userMenu.accountInfo', 'Account Information')}</span>
                   </button>
                   ${Permissions.isAdmin(user) ? `
-                    <button id="menu-download-zip" class="w-full text-left px-3.5 py-2 flex items-center gap-2.5 text-blue-800 hover:bg-blue-50 font-medium transition-colors">
+                    <button id="menu-download-zip" class="w-full text-start px-3.5 py-2 flex items-center gap-2.5 text-blue-800 hover:bg-blue-50 font-medium transition-colors">
                       <span class="text-blue-600">${Components.icon('download', 'w-4 h-4')}</span>
-                      <span>Download Complete Project (ZIP)</span>
+                      <span>${I18n.t('userMenu.downloadZip', 'Download Complete Project (ZIP)')}</span>
                     </button>
                   ` : ''}
                   <div class="my-1 border-t border-slate-100"></div>
-                  <button id="menu-logout" class="w-full text-left px-3.5 py-2 flex items-center gap-2.5 text-rose-600 hover:bg-rose-50 font-semibold transition-colors">
+                  <button id="menu-logout" class="w-full text-start px-3.5 py-2 flex items-center gap-2.5 text-rose-600 hover:bg-rose-50 font-semibold transition-colors">
                     <span>${Components.icon('log-out', 'w-4 h-4')}</span>
                     <span>${I18n.t('userMenu.logout', 'Logout')}</span>
                   </button>
@@ -397,8 +477,8 @@ export const Router = {
           </header>
 
           <!-- Main Content Viewport -->
-          <main id="main-content" class="flex-1 p-4 sm:p-6 md:p-8 max-w-7xl w-full mx-auto">
-            <div id="main-content-viewport"></div>
+          <main id="main-content" class="flex-1 min-w-0 p-4 sm:p-6 md:p-8 max-w-7xl w-full mx-auto">
+            <div id="main-content-viewport" class="min-w-0"></div>
           </main>
         </div>
       </div>
@@ -507,16 +587,6 @@ export const Router = {
         if (userMenu) userMenu.classList.add('hidden');
         langMenu.classList.toggle('hidden');
       });
-
-      document.querySelectorAll('.lang-option-btn').forEach(btn => {
-        btn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          const targetLang = btn.dataset.lang;
-          I18n.setLanguage(targetLang);
-          langMenu.classList.add('hidden');
-          Components.showToast(`Language changed to ${btn.querySelector('span').textContent}`, 'info', 2000);
-        });
-      });
     }
 
     if (userBtn && userMenu) {
@@ -526,6 +596,16 @@ export const Router = {
         userMenu.classList.toggle('hidden');
       });
     }
+
+    document.querySelectorAll('.lang-option-btn, .menu-lang-btn').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const targetLang = btn.dataset.lang;
+        if (langMenu) langMenu.classList.add('hidden');
+        if (userMenu) userMenu.classList.add('hidden');
+        I18n.setLanguage(targetLang);
+      });
+    });
 
     document.addEventListener('click', () => {
       if (langMenu) langMenu.classList.add('hidden');
@@ -538,8 +618,16 @@ export const Router = {
         message: 'Are you sure you want to end your current session?',
         confirmText: I18n.t('common.logout', 'Sign Out'),
         onConfirm: async () => {
-          await Auth.logout();
-          Components.showToast('You have signed out successfully.', 'info');
+          const logoutResult = await Auth.logout();
+          if (logoutResult && logoutResult.serverRevoked === false) {
+            Components.showToast(
+              logoutResult.warning || 'Local session cleared, but server token revocation could not be confirmed.',
+              'warning',
+              4500
+            );
+          } else {
+            Components.showToast('You have signed out successfully.', 'info');
+          }
           this.navigate('login');
         }
       });
@@ -601,36 +689,36 @@ export const Router = {
       <form id="my-profile-form" class="space-y-4 text-xs">
         <div class="flex items-center gap-3 p-4 bg-slate-50 rounded-xl border border-slate-200">
           <div class="w-12 h-12 rounded-full bg-blue-600 text-white font-bold flex items-center justify-center text-lg shrink-0">
-            ${user.fullName.charAt(0).toUpperCase()}
+            ${escapeHtml((user.fullName || '?').charAt(0).toUpperCase())}
           </div>
           <div>
-            <h3 class="text-sm font-bold text-slate-900">${user.fullName}</h3>
-            <p class="text-slate-500 font-mono">${user.email}</p>
-            <span class="inline-block mt-1 px-2 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">${user.role}</span>
+            <h3 class="text-sm font-bold text-slate-900">${escapeHtml(user.fullName)}</h3>
+            <p class="text-slate-500 font-mono">${escapeHtml(user.email)}</p>
+            <span class="inline-block mt-1 px-2 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">${escapeHtml(user.role)}</span>
           </div>
         </div>
 
         <div>
-          <label class="block font-semibold text-slate-700 mb-1">Full Name <span class="text-rose-500">*</span></label>
-          <input type="text" name="fullName" required value="${user.fullName}" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-medium text-slate-900"/>
+          <label class="block font-semibold text-slate-700 mb-1">${escapeHtml(I18n.t('profile.fullName', 'Full Name'))} <span class="text-rose-500">*</span></label>
+          <input type="text" name="fullName" required value="${escapeHtml(user.fullName || '')}" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-medium text-slate-900"/>
         </div>
 
         <div>
-          <label class="block font-semibold text-slate-700 mb-1">Email Address</label>
-          <input type="email" value="${user.email}" readonly class="w-full px-3 py-2 bg-slate-100 border border-slate-200 rounded-lg font-mono text-slate-500 cursor-not-allowed"/>
+          <label class="block font-semibold text-slate-700 mb-1">${escapeHtml(I18n.t('profile.emailAddress', 'Email Address'))}</label>
+          <input type="email" value="${escapeHtml(user.email || '')}" readonly class="w-full px-3 py-2 bg-slate-100 border border-slate-200 rounded-lg font-mono text-slate-500 cursor-not-allowed"/>
         </div>
 
         ${teacher ? `
           <div class="p-3 bg-blue-50/50 border border-blue-100 rounded-lg space-y-2">
-            <p class="font-bold text-slate-800">Teacher Assignments</p>
-            <p class="text-slate-600"><strong>Classes:</strong> ${assignedClasses.map(c => c.name).join(', ') || 'None'}</p>
-            <p class="text-slate-600"><strong>Subjects:</strong> ${assignedSubjects.map(s => s.name).join(', ') || 'None'}</p>
+            <p class="font-bold text-slate-800">${escapeHtml(I18n.t('profile.teacherAssignments', 'Teacher Assignments'))}</p>
+            <p class="text-slate-600"><strong>${escapeHtml(I18n.t('profile.classes', 'Classes'))}:</strong> ${assignedClasses.map(c => escapeHtml(c.name)).join(', ') || escapeHtml(I18n.t('common.none', 'None'))}</p>
+            <p class="text-slate-600"><strong>${escapeHtml(I18n.t('profile.subjects', 'Subjects'))}:</strong> ${assignedSubjects.map(s => escapeHtml(s.name)).join(', ') || escapeHtml(I18n.t('common.none', 'None'))}</p>
           </div>
         ` : ''}
 
         <div class="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
-          <button type="button" id="profile-cancel-btn" class="px-4 py-2 text-xs font-medium text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50">Close</button>
-          <button type="submit" class="px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm">Save Profile</button>
+          <button type="button" id="profile-cancel-btn" class="px-4 py-2 text-xs font-medium text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50">${I18n.t('profile.close', 'Close')}</button>
+          <button type="submit" class="px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm">${I18n.t('profile.saveProfile', 'Save Profile')}</button>
         </div>
       </form>
     `;
@@ -652,7 +740,7 @@ export const Router = {
         Storage.set(Storage.KEYS.SESSION, session);
       }
       Components.closeModal();
-      Components.showToast('Profile updated successfully.', 'success');
+      Components.showToast(I18n.t('profile.updatedSuccess', 'Profile updated successfully.'), 'success');
       const shell = document.getElementById('app-shell-container');
       if (shell) shell.remove();
       this.handleRoute();
@@ -665,54 +753,95 @@ export const Router = {
       <form id="change-password-form" class="space-y-4 text-xs">
         <div>
           <label class="block font-semibold text-slate-700 mb-1">Current Password <span class="text-rose-500">*</span></label>
-          <input type="password" name="currentPassword" required placeholder="••••••••" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600"/>
+          <input type="password" name="currentPassword" required autocomplete="current-password" placeholder="••••••••" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600"/>
         </div>
         <div>
-          <label class="block font-semibold text-slate-700 mb-1">New Password (min 6 characters) <span class="text-rose-500">*</span></label>
-          <input type="password" name="newPassword" required minlength="6" placeholder="••••••••" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600"/>
+          <label class="block font-semibold text-slate-700 mb-1">New Password (min 8 characters) <span class="text-rose-500">*</span></label>
+          <input type="password" name="newPassword" required minlength="8" autocomplete="new-password" placeholder="••••••••" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600"/>
         </div>
         <div>
           <label class="block font-semibold text-slate-700 mb-1">Confirm New Password <span class="text-rose-500">*</span></label>
-          <input type="password" name="confirmPassword" required minlength="6" placeholder="••••••••" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600"/>
+          <input type="password" name="confirmPassword" required minlength="8" autocomplete="new-password" placeholder="••••••••" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600"/>
         </div>
         <div id="change-pass-error" class="hidden p-2.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 font-medium"></div>
         <div class="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
           <button type="button" id="pass-cancel-btn" class="px-4 py-2 text-xs font-medium text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50">Cancel</button>
-          <button type="submit" class="px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm">Update Password</button>
+          <button type="submit" id="change-pass-submit-btn" class="px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm">Update Password</button>
         </div>
       </form>
     `;
 
     Components.openModal(content, I18n.t('userMenu.changePassword', 'Change Password'), { maxWidth: 'max-w-md' });
     document.getElementById('pass-cancel-btn').addEventListener('click', () => Components.closeModal());
-    document.getElementById('change-password-form').addEventListener('submit', (e) => {
+    document.getElementById('change-password-form').addEventListener('submit', async (e) => {
       e.preventDefault();
-      const fd = new FormData(e.target);
-      const cur = (fd.get('currentPassword') || '').trim();
-      const next = (fd.get('newPassword') || '').trim();
-      const conf = (fd.get('confirmPassword') || '').trim();
+      const form = e.target;
+      const fd = new FormData(form);
+      const cur = String(fd.get('currentPassword') || '');
+      const next = String(fd.get('newPassword') || '');
+      const conf = String(fd.get('confirmPassword') || '');
       const errEl = document.getElementById('change-pass-error');
+      const submitBtn = document.getElementById('change-pass-submit-btn');
 
-      const userRecord = Data.getUserByEmail(user.email);
-      if (!userRecord || userRecord.password !== cur) {
-        errEl.classList.remove('hidden');
-        errEl.textContent = 'Current password is incorrect.';
+      if (errEl) {
+        errEl.classList.add('hidden');
+        errEl.textContent = '';
+      }
+
+      if (!cur) {
+        if (errEl) {
+          errEl.classList.remove('hidden');
+          errEl.textContent = 'Current password is required.';
+        }
         return;
       }
-      if (next.length < 6) {
-        errEl.classList.remove('hidden');
-        errEl.textContent = 'New password must be at least 6 characters long.';
+      if (next.length < 8) {
+        if (errEl) {
+          errEl.classList.remove('hidden');
+          errEl.textContent = 'New password must be at least 8 characters long.';
+        }
         return;
       }
       if (next !== conf) {
-        errEl.classList.remove('hidden');
-        errEl.textContent = 'New password and confirmation do not match.';
+        if (errEl) {
+          errEl.classList.remove('hidden');
+          errEl.textContent = 'New password and confirmation do not match.';
+        }
         return;
       }
 
-      Data.updateUser(userRecord.id, { ...userRecord, password: next });
-      Components.closeModal();
-      Components.showToast('Your password has been updated successfully.', 'success');
+      const originalLabel = submitBtn ? submitBtn.textContent : 'Update Password';
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Updating...';
+      }
+
+      try {
+        const res = await Auth.changePassword(cur, next, conf);
+        if (!res || !res.success) {
+          if (errEl) {
+            errEl.classList.remove('hidden');
+            errEl.textContent = res?.error || 'Failed to update password.';
+          }
+          if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.textContent = originalLabel;
+          }
+          return;
+        }
+
+        Components.closeModal();
+        Components.showToast(res.message || 'Your password has been updated successfully.', 'success');
+      } catch (err) {
+        if (errEl) {
+          errEl.classList.remove('hidden');
+          errEl.textContent = err?.message || 'Failed to update password.';
+        }
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = originalLabel;
+        }
+      }
     });
   },
 
@@ -725,24 +854,24 @@ export const Router = {
         <div class="grid grid-cols-2 gap-3">
           <div class="p-3 bg-slate-50 rounded-lg border border-slate-200">
             <span class="text-slate-400 block text-[10px] uppercase font-bold">Account ID</span>
-            <p class="font-mono font-bold text-blue-600 mt-0.5">${userRecord.id}</p>
+            <p class="font-mono font-bold text-blue-600 mt-0.5">${escapeHtml(userRecord.id)}</p>
           </div>
           <div class="p-3 bg-slate-50 rounded-lg border border-slate-200">
             <span class="text-slate-400 block text-[10px] uppercase font-bold">Role & Status</span>
-            <p class="font-bold text-slate-900 mt-0.5">${userRecord.role} · <span class="text-emerald-600">${userRecord.status || 'Active'}</span></p>
+            <p class="font-bold text-slate-900 mt-0.5">${escapeHtml(userRecord.role)} · <span class="text-emerald-600">${escapeHtml(userRecord.status || 'Active')}</span></p>
           </div>
           <div class="p-3 bg-slate-50 rounded-lg border border-slate-200">
             <span class="text-slate-400 block text-[10px] uppercase font-bold">Email Address</span>
-            <p class="font-mono text-slate-800 mt-0.5 break-all">${userRecord.email}</p>
+            <p class="font-mono text-slate-800 mt-0.5 break-all">${escapeHtml(userRecord.email)}</p>
           </div>
           <div class="p-3 bg-slate-50 rounded-lg border border-slate-200">
             <span class="text-slate-400 block text-[10px] uppercase font-bold">Session Started</span>
-            <p class="tabular-nums text-slate-800 mt-0.5">${user.loginAt ? new Date(user.loginAt).toLocaleString() : 'Active Session'}</p>
+            <p class="tabular-nums text-slate-800 mt-0.5">${escapeHtml(user.loginAt ? new Date(user.loginAt).toLocaleString() : 'Active Session')}</p>
           </div>
         </div>
         <div class="p-3 bg-blue-50/50 rounded-lg border border-blue-100">
           <span class="text-slate-500 block text-[10px] uppercase font-bold mb-1">Active Permissions Summary</span>
-          <p class="font-semibold text-slate-800">${permSummary}</p>
+          <p class="font-semibold text-slate-800">${escapeHtml(permSummary)}</p>
         </div>
         <div class="flex justify-end pt-2">
           <button type="button" id="info-close-btn" class="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50">Close</button>
@@ -771,8 +900,42 @@ export const Router = {
     if (el) el.textContent = label;
   },
 
+  // Public School Website Landing Screen Rendering
+  renderLandingScreen(hash) {
+    // Purge any existing authenticated app shell, sidebar, or drawer overlay
+    const existingShell = document.getElementById('app-shell-container');
+    if (existingShell) existingShell.remove();
+    const existingSidebar = document.getElementById('app-sidebar');
+    if (existingSidebar) existingSidebar.remove();
+    const existingOverlay = document.getElementById('sidebar-overlay');
+    if (existingOverlay) existingOverlay.remove();
+    document.body.style.overflow = '';
+
+    const root = document.getElementById('app-root');
+    if (!root) return;
+    const existingLanding = document.getElementById('landing-page-root');
+    
+    // Mount landing page if not already in DOM
+    if (!existingLanding || !root.contains(existingLanding)) {
+      root.innerHTML = '';
+      LandingView.render(root);
+    }
+
+    // Smooth scroll to targeted section or top
+    if (hash && hash !== 'home' && hash !== 'landing' && hash !== 'top') {
+      setTimeout(() => {
+        const target = document.getElementById(hash);
+        if (target) {
+          target.scrollIntoView({ behavior: 'smooth' });
+        }
+      }, 60);
+    } else {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  },
+
   // Auth Screens Rendering
-  renderAuthScreen(type) {
+  renderAuthScreen(type, queryString = '') {
     // 1. Ensure any existing authenticated app shell, sidebar, or drawer overlay is cleanly purged
     const existingShell = document.getElementById('app-shell-container');
     if (existingShell) existingShell.remove();
@@ -787,98 +950,377 @@ export const Router = {
 
     if (type === 'forgot-password') {
       root.innerHTML = `
-        <div class="min-h-dvh w-full overflow-x-hidden bg-slate-50 flex flex-col justify-center items-center py-4 px-4 sm:px-6 ${I18n.isRTL() ? 'font-cairo' : ''}">
-          <div class="w-full max-w-[410px]">
-            <div class="text-center mb-4">
-              ${Components.getLogoHtml('w-16 h-16 sm:w-20 sm:h-20 mx-auto p-0.5 shadow-sm')}
-              <h2 class="mt-2.5 text-xl sm:text-2xl font-extrabold tracking-tight text-blue-900">${I18n.t('auth.forgotPassword', 'AL-IMAAMA Password Recovery')}</h2>
-              <p class="mt-1 text-xs text-slate-600"><strong class="text-amber-600">MADARASATUL AL-IMAAM</strong> · Enter your registered email to receive recovery instructions.</p>
+        <div id="forgot-password-screen-wrapper" class="min-h-dvh w-full overflow-x-hidden bg-slate-50 flex flex-col justify-center items-center py-4 px-4 sm:px-6 ${I18n.isRTL() ? 'font-cairo' : ''}">
+          <div class="w-full max-w-[430px]">
+            <div class="mb-3">
+              <a href="#" class="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-900 hover:text-blue-700 transition-colors">
+                ${Components.icon('chevron-left', 'w-3.5 h-3.5')}
+                <span>${escapeHtml(I18n.t('auth.backToSchoolWebsite', 'Back to School Website'))}</span>
+              </a>
             </div>
 
-            <div class="bg-white py-5 px-5 sm:py-6 sm:px-7 shadow-sm border border-slate-200 border-t-4 border-t-blue-900 rounded-2xl">
-              <form id="forgot-form" class="space-y-3.5 text-xs">
+            <div class="text-center mb-4">
+              ${Components.getLogoHtml('w-16 h-16 sm:w-20 sm:h-20 mx-auto p-0.5 shadow-sm')}
+              <h2 class="mt-2.5 text-xl sm:text-2xl font-extrabold tracking-tight text-blue-900">${escapeHtml(I18n.t('auth.forgotPasswordTitle', 'Forgot Password'))}</h2>
+              <p class="text-[11px] font-bold text-amber-600 tracking-wide uppercase mt-0.5">MADARASATUL AL-IMAAM</p>
+              <p class="mt-1 text-xs text-slate-600">${escapeHtml(I18n.t('auth.forgotPasswordSubtitle', 'Reset your AL-IMAAMA account password'))}</p>
+            </div>
+
+            <div class="bg-white py-5 px-5 sm:py-6 sm:px-7 shadow-sm border border-slate-200 border-t-4 border-t-blue-900 rounded-2xl space-y-4 text-xs">
+              <p class="text-slate-600 leading-relaxed">
+                ${escapeHtml(I18n.t('auth.forgotPasswordHint', 'Enter your registered email address and we will send you a password reset link if your account is eligible.'))}
+              </p>
+
+              <div id="forgot-success-msg" class="hidden p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 leading-relaxed font-medium"></div>
+              <div id="forgot-error-msg" class="hidden p-2.5 rounded-lg bg-rose-50 text-rose-800 border border-rose-200 font-medium"></div>
+
+              <form id="forgot-password-form" class="space-y-3.5">
                 <div>
-                  <label class="block font-semibold text-slate-800 mb-1">${I18n.t('auth.emailLabel', 'Email Address')}</label>
-                  <input type="email" id="forgot-email" required placeholder="admin@alimaama.demo" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:bg-white focus:outline-none text-slate-900"/>
+                  <label for="forgot-email" class="block font-semibold text-slate-700 mb-1">${escapeHtml(I18n.t('auth.emailLabel', 'Email Address'))}</label>
+                  <input
+                    type="email"
+                    id="forgot-email"
+                    name="email"
+                    required
+                    autocomplete="email"
+                    placeholder="${escapeHtml(I18n.t('auth.emailPlaceholder', 'staff@alimaama.edu'))}"
+                    value="${escapeHtml(rememberedEmail || '')}"
+                    class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:bg-white focus:outline-none text-slate-900 font-medium"
+                  />
                 </div>
-                <div id="forgot-status" class="hidden text-xs p-2.5 rounded-lg"></div>
-                <button type="submit" class="w-full py-2.5 px-4 text-xs font-semibold rounded-lg text-white bg-blue-600 hover:bg-blue-700 transition-colors shadow-sm">
-                  Send Recovery Link
+
+                <button
+                  type="submit"
+                  id="forgot-submit-btn"
+                  class="w-full py-2.5 px-4 text-xs font-semibold rounded-lg text-white bg-blue-600 hover:bg-blue-700 transition-colors shadow-sm"
+                >
+                  ${escapeHtml(I18n.t('auth.sendResetLinkBtn', 'Send Reset Link'))}
                 </button>
-                <div class="text-center pt-1">
-                  <a href="#login" class="text-xs font-semibold text-blue-600 hover:underline">${I18n.t('auth.backToLogin', '← Back to Login')}</a>
-                </div>
               </form>
+
+              <div class="text-center pt-2 border-t border-slate-100">
+                <a href="#login" class="inline-flex items-center justify-center text-xs font-semibold text-blue-700 hover:text-blue-900 hover:underline transition-colors">${escapeHtml(I18n.t('auth.backToLogin', '← Back to Login'))}</a>
+              </div>
             </div>
           </div>
         </div>
       `;
 
-      document.getElementById('forgot-form').addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const email = document.getElementById('forgot-email').value;
-        const res = await Auth.requestPasswordReset(email);
-        const statusBox = document.getElementById('forgot-status');
-        statusBox.classList.remove('hidden');
-        if (res.success) {
-          statusBox.className = 'text-xs p-3 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200';
-          statusBox.innerHTML = `${res.message} <br/><a href="#reset-password" class="font-bold underline mt-1 inline-block">Proceed to Reset Password →</a>`;
-        } else {
-          statusBox.className = 'text-xs p-3 rounded-lg bg-rose-50 text-rose-800 border border-rose-200';
-          statusBox.textContent = res.error;
-        }
-      });
+      const forgotForm = document.getElementById('forgot-password-form');
+      const emailInput = document.getElementById('forgot-email');
+      const errBox = document.getElementById('forgot-error-msg');
+      const successBox = document.getElementById('forgot-success-msg');
+      const submitBtn = document.getElementById('forgot-submit-btn');
+
+      if (forgotForm) {
+        forgotForm.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          if (errBox) {
+            errBox.classList.add('hidden');
+            errBox.textContent = '';
+          }
+          if (successBox) {
+            successBox.classList.add('hidden');
+            successBox.textContent = '';
+          }
+
+          const rawEmail = String(emailInput?.value || '').trim().toLowerCase();
+          if (!rawEmail) {
+            if (errBox) {
+              errBox.textContent = I18n.t('auth.emailRequiredError', 'Please enter your email address.');
+              errBox.classList.remove('hidden');
+            }
+            return;
+          }
+          if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) {
+            if (errBox) {
+              errBox.textContent = I18n.t('auth.emailInvalidError', 'Please enter a valid email address.');
+              errBox.classList.remove('hidden');
+            }
+            return;
+          }
+
+          const originalLabel = submitBtn ? submitBtn.textContent : I18n.t('auth.sendResetLinkBtn', 'Send Reset Link');
+          if (submitBtn) {
+            submitBtn.disabled = true;
+            submitBtn.textContent = I18n.t('auth.sendingResetLink', 'Sending reset link...');
+          }
+
+          try {
+            const res = await Auth.requestPasswordReset(rawEmail);
+            if (res && res.success) {
+              if (successBox) {
+                successBox.textContent =
+                  res.message ||
+                  I18n.t(
+                    'auth.resetRequestSuccess',
+                    'If an eligible account exists for this email, password reset instructions will be sent.'
+                  );
+                successBox.classList.remove('hidden');
+              }
+            } else if (errBox) {
+              errBox.textContent =
+                res?.error ||
+                'Unable to process your password reset request right now. Please try again later.';
+              errBox.classList.remove('hidden');
+            }
+          } catch (err) {
+            if (errBox) {
+              errBox.textContent =
+                err?.message ||
+                'Unable to process your password reset request right now. Please try again later.';
+              errBox.classList.remove('hidden');
+            }
+          } finally {
+            if (submitBtn) {
+              submitBtn.disabled = false;
+              submitBtn.textContent = originalLabel;
+            }
+          }
+        });
+      }
       return;
     }
 
     if (type === 'reset-password') {
+      let effectiveQuery = queryString;
+      if (!effectiveQuery && typeof window !== 'undefined' && window.location?.hash) {
+        const hashParts = window.location.hash.replace(/^#/, '').split('?');
+        effectiveQuery = hashParts[1] || '';
+      }
+      const params = new URLSearchParams(effectiveQuery || '');
+      let activeUid = (params.get('uid') || '').trim();
+      let activeToken = (params.get('token') || '').trim();
+
+      // Immediately scrub sensitive uid & token parameters from the visible browser URL
+      // without triggering hashchange or breaking hash-based SPA navigation.
+      if ((activeUid || activeToken) && typeof window !== 'undefined' && window.history?.replaceState) {
+        try {
+          const cleanPath = `${window.location?.pathname || '/'}${window.location?.search || ''}#reset-password`;
+          window.history.replaceState(null, '', cleanPath);
+        } catch {
+          // Ignore environments where history.replaceState is restricted
+        }
+      }
+
+      if (!activeUid || !activeToken) {
+        root.innerHTML = `
+          <div id="reset-password-screen-wrapper" class="min-h-dvh w-full overflow-x-hidden bg-slate-50 flex flex-col justify-center items-center py-4 px-4 sm:px-6 ${I18n.isRTL() ? 'font-cairo' : ''}">
+            <div class="w-full max-w-[430px]">
+              <div class="mb-3">
+                <a href="#" class="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-900 hover:text-blue-700 transition-colors">
+                  ${Components.icon('chevron-left', 'w-3.5 h-3.5')}
+                  <span>${escapeHtml(I18n.t('auth.backToSchoolWebsite', 'Back to School Website'))}</span>
+                </a>
+              </div>
+
+              <div class="text-center mb-4">
+                ${Components.getLogoHtml('w-16 h-16 sm:w-20 sm:h-20 mx-auto p-0.5 shadow-sm')}
+                <h2 class="mt-2.5 text-xl sm:text-2xl font-extrabold tracking-tight text-blue-900">${escapeHtml(I18n.t('auth.resetPasswordTitle', 'Reset Password'))}</h2>
+                <p class="text-[11px] font-bold text-amber-600 tracking-wide uppercase mt-0.5">MADARASATUL AL-IMAAM</p>
+              </div>
+
+              <div id="reset-link-invalid-notice" class="bg-white py-5 px-5 sm:py-6 sm:px-7 shadow-sm border border-slate-200 border-t-4 border-t-blue-900 rounded-2xl space-y-4 text-xs">
+                <div class="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 leading-relaxed">
+                  <p class="font-bold text-amber-950 mb-1">${escapeHtml(I18n.t('auth.invalidResetLinkTitle', 'Invalid or Expired Reset Link'))}</p>
+                  <p>${escapeHtml(I18n.t('auth.invalidResetLinkMessage', 'This password reset link is missing required verification parameters, has already been used, or has expired. Please request a new reset link.'))}</p>
+                </div>
+                <div class="space-y-2.5 pt-1">
+                  <a href="#forgot-password" class="inline-flex items-center justify-center w-full py-2.5 px-4 text-xs font-semibold rounded-lg text-white bg-blue-600 hover:bg-blue-700 transition-colors shadow-sm">${escapeHtml(I18n.t('auth.requestNewResetLink', 'Request New Reset Link'))}</a>
+                  <div class="text-center">
+                    <a href="#login" class="inline-flex items-center justify-center text-xs font-semibold text-blue-700 hover:text-blue-900 hover:underline transition-colors">${escapeHtml(I18n.t('auth.backToLogin', '← Back to Login'))}</a>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+        return;
+      }
+
       root.innerHTML = `
-        <div class="min-h-dvh w-full overflow-x-hidden bg-slate-50 flex flex-col justify-center items-center py-4 px-4 sm:px-6 ${I18n.isRTL() ? 'font-cairo' : ''}">
-          <div class="w-full max-w-[410px]">
-            <div class="text-center mb-4">
-              ${Components.getLogoHtml('w-16 h-16 sm:w-20 sm:h-20 mx-auto p-0.5 shadow-sm')}
-              <h2 class="mt-2.5 text-xl sm:text-2xl font-extrabold tracking-tight text-blue-900">Set New Password</h2>
-              <p class="mt-1 text-xs text-slate-600"><strong class="text-amber-600">MADARASATUL AL-IMAAM</strong> · Create a new secure password for your AL-IMAAMA account.</p>
+        <div id="reset-password-screen-wrapper" class="min-h-dvh w-full overflow-x-hidden bg-slate-50 flex flex-col justify-center items-center py-4 px-4 sm:px-6 ${I18n.isRTL() ? 'font-cairo' : ''}">
+          <div class="w-full max-w-[430px]">
+            <div class="mb-3">
+              <a href="#" class="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-900 hover:text-blue-700 transition-colors">
+                ${Components.icon('chevron-left', 'w-3.5 h-3.5')}
+                <span>${escapeHtml(I18n.t('auth.backToSchoolWebsite', 'Back to School Website'))}</span>
+              </a>
             </div>
 
-            <div class="bg-white py-5 px-5 sm:py-6 sm:px-7 shadow-sm border border-slate-200 border-t-4 border-t-blue-900 rounded-2xl">
-              <form id="reset-form" class="space-y-3.5 text-xs">
+            <div class="text-center mb-4">
+              ${Components.getLogoHtml('w-16 h-16 sm:w-20 sm:h-20 mx-auto p-0.5 shadow-sm')}
+              <h2 class="mt-2.5 text-xl sm:text-2xl font-extrabold tracking-tight text-blue-900">${escapeHtml(I18n.t('auth.resetPasswordTitle', 'Reset Password'))}</h2>
+              <p class="text-[11px] font-bold text-amber-600 tracking-wide uppercase mt-0.5">MADARASATUL AL-IMAAM</p>
+              <p class="mt-1 text-xs text-slate-600">${escapeHtml(I18n.t('auth.resetPasswordSubtitle', 'Choose a strong new password for your account'))}</p>
+            </div>
+
+            <div class="bg-white py-5 px-5 sm:py-6 sm:px-7 shadow-sm border border-slate-200 border-t-4 border-t-blue-900 rounded-2xl space-y-4 text-xs">
+              <div id="reset-success-msg" class="hidden space-y-3">
+                <div class="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 leading-relaxed font-medium" id="reset-success-text"></div>
+                <a href="#login" class="inline-flex items-center justify-center w-full py-2.5 px-4 text-xs font-semibold rounded-lg text-white bg-blue-600 hover:bg-blue-700 transition-colors shadow-sm">${escapeHtml(I18n.t('auth.goToLoginBtn', 'Continue to Sign In'))}</a>
+              </div>
+
+              <div id="reset-error-msg" class="hidden p-2.5 rounded-lg bg-rose-50 text-rose-800 border border-rose-200 font-medium"></div>
+
+              <form id="reset-password-form" class="space-y-3.5">
                 <div>
-                  <label class="block font-semibold text-slate-800 mb-1">Confirm Account Email</label>
-                  <input type="email" id="reset-email" required value="admin@alimaama.demo" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:bg-white focus:outline-none text-slate-900"/>
+                  <label for="reset-new-password" class="block font-semibold text-slate-700 mb-1">${escapeHtml(I18n.t('auth.newPasswordLabel', 'New Password'))}</label>
+                  <div class="relative">
+                    <input
+                      type="password"
+                      id="reset-new-password"
+                      name="newPassword"
+                      required
+                      minlength="8"
+                      autocomplete="new-password"
+                      placeholder="${escapeHtml(I18n.t('auth.newPasswordPlaceholder', 'Enter new password (min 8 characters)'))}"
+                      class="w-full px-3 py-2 pr-10 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:bg-white focus:outline-none text-slate-900"
+                    />
+                    <button type="button" id="toggle-reset-new-pass" class="absolute inset-y-0 ${I18n.isRTL() ? 'left-0 pl-3' : 'right-0 pr-3'} flex items-center text-slate-400 hover:text-slate-600">
+                      ${Components.icon('eye', 'w-4 h-4')}
+                    </button>
+                  </div>
                 </div>
+
                 <div>
-                  <label class="block font-semibold text-slate-800 mb-1">New Password (min 6 characters)</label>
-                  <input type="password" id="reset-new-password" required placeholder="••••••••" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:bg-white focus:outline-none text-slate-900"/>
+                  <label for="reset-confirm-password" class="block font-semibold text-slate-700 mb-1">${escapeHtml(I18n.t('auth.confirmPasswordLabel', 'Confirm New Password'))}</label>
+                  <div class="relative">
+                    <input
+                      type="password"
+                      id="reset-confirm-password"
+                      name="confirmPassword"
+                      required
+                      minlength="8"
+                      autocomplete="new-password"
+                      placeholder="${escapeHtml(I18n.t('auth.confirmPasswordPlaceholder', 'Confirm new password'))}"
+                      class="w-full px-3 py-2 pr-10 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:bg-white focus:outline-none text-slate-900"
+                    />
+                    <button type="button" id="toggle-reset-confirm-pass" class="absolute inset-y-0 ${I18n.isRTL() ? 'left-0 pl-3' : 'right-0 pr-3'} flex items-center text-slate-400 hover:text-slate-600">
+                      ${Components.icon('eye', 'w-4 h-4')}
+                    </button>
+                  </div>
                 </div>
-                <div id="reset-status" class="hidden text-xs p-2.5 rounded-lg"></div>
-                <button type="submit" class="w-full py-2.5 px-4 text-xs font-semibold rounded-lg text-white bg-blue-600 hover:bg-blue-700 transition-colors shadow-sm">
-                  Update Password & Proceed
+
+                <button
+                  type="submit"
+                  id="reset-submit-btn"
+                  class="w-full py-2.5 px-4 text-xs font-semibold rounded-lg text-white bg-blue-600 hover:bg-blue-700 transition-colors shadow-sm"
+                >
+                  ${escapeHtml(I18n.t('auth.resetPasswordBtn', 'Reset Password'))}
                 </button>
-                <div class="text-center pt-1">
-                  <a href="#login" class="text-xs font-semibold text-blue-600 hover:underline">${I18n.t('auth.backToLogin', '← Back to Login')}</a>
-                </div>
               </form>
+
+              <div class="text-center pt-2 border-t border-slate-100">
+                <a href="#login" class="inline-flex items-center justify-center text-xs font-semibold text-blue-700 hover:text-blue-900 hover:underline transition-colors">${escapeHtml(I18n.t('auth.backToLogin', '← Back to Login'))}</a>
+              </div>
             </div>
           </div>
         </div>
       `;
 
-      document.getElementById('reset-form').addEventListener('submit', (e) => {
-        e.preventDefault();
-        const email = document.getElementById('reset-email').value;
-        const pass = document.getElementById('reset-new-password').value;
-        const res = Auth.resetPassword(email, pass);
-        const statusBox = document.getElementById('reset-status');
-        statusBox.classList.remove('hidden');
-        if (res.success) {
-          statusBox.className = 'text-xs p-3 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200';
-          statusBox.innerHTML = 'Password updated successfully! <a href="#login" class="font-bold underline ml-1">Login now →</a>';
-        } else {
-          statusBox.className = 'text-xs p-3 rounded-lg bg-rose-50 text-rose-800 border border-rose-200';
-          statusBox.textContent = res.error;
-        }
-      });
+      const resetForm = document.getElementById('reset-password-form');
+      const newPassInput = document.getElementById('reset-new-password');
+      const confirmPassInput = document.getElementById('reset-confirm-password');
+      const errBox = document.getElementById('reset-error-msg');
+      const successBox = document.getElementById('reset-success-msg');
+      const successText = document.getElementById('reset-success-text');
+      const submitBtn = document.getElementById('reset-submit-btn');
+
+      const toggleNew = document.getElementById('toggle-reset-new-pass');
+      if (toggleNew && newPassInput) {
+        toggleNew.addEventListener('click', () => {
+          newPassInput.type = newPassInput.type === 'password' ? 'text' : 'password';
+        });
+      }
+      const toggleConfirm = document.getElementById('toggle-reset-confirm-pass');
+      if (toggleConfirm && confirmPassInput) {
+        toggleConfirm.addEventListener('click', () => {
+          confirmPassInput.type = confirmPassInput.type === 'password' ? 'text' : 'password';
+        });
+      }
+
+      if (resetForm) {
+        resetForm.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          if (errBox) {
+            errBox.classList.add('hidden');
+            errBox.textContent = '';
+          }
+
+          const nextPass = String(newPassInput?.value || '');
+          const confPass = String(confirmPassInput?.value || '');
+
+          if (!nextPass || !confPass) {
+            if (errBox) {
+              errBox.textContent = I18n.t('auth.passwordRequiredError', 'Please enter and confirm your new password.');
+              errBox.classList.remove('hidden');
+            }
+            return;
+          }
+          if (nextPass.length < 8) {
+            if (errBox) {
+              errBox.textContent = I18n.t('auth.passwordMinLengthError', 'New password must be at least 8 characters long.');
+              errBox.classList.remove('hidden');
+            }
+            return;
+          }
+          if (nextPass !== confPass) {
+            if (errBox) {
+              errBox.textContent = I18n.t('auth.passwordMismatchError', 'New password and confirmation do not match.');
+              errBox.classList.remove('hidden');
+            }
+            return;
+          }
+
+          const originalLabel = submitBtn ? submitBtn.textContent : I18n.t('auth.resetPasswordBtn', 'Reset Password');
+          if (submitBtn) {
+            submitBtn.disabled = true;
+            submitBtn.textContent = I18n.t('auth.resettingPassword', 'Resetting password...');
+          }
+
+          try {
+            const res = await Auth.confirmPasswordReset(activeUid, activeToken, nextPass, confPass);
+            if (res && res.success) {
+              // Wipe sensitive reset parameters from memory immediately on success
+              activeUid = '';
+              activeToken = '';
+              if (newPassInput) newPassInput.value = '';
+              if (confirmPassInput) confirmPassInput.value = '';
+              resetForm.classList.add('hidden');
+              if (successText) {
+                successText.textContent =
+                  res.message ||
+                  I18n.t(
+                    'auth.resetPasswordSuccess',
+                    'Your password has been reset successfully. You can now sign in with your new password.'
+                  );
+              }
+              if (successBox) successBox.classList.remove('hidden');
+            } else if (errBox) {
+              errBox.textContent =
+                res?.error ||
+                I18n.t(
+                  'auth.invalidResetLinkMessage',
+                  'This password reset link is invalid or has expired. Please request a new reset link.'
+                );
+              errBox.classList.remove('hidden');
+            }
+          } catch (err) {
+            if (errBox) {
+              errBox.textContent =
+                err?.message ||
+                'Unable to reset your password. The link may be invalid or expired.';
+              errBox.classList.remove('hidden');
+            }
+          } finally {
+            if (submitBtn) {
+              submitBtn.disabled = false;
+              submitBtn.textContent = originalLabel;
+            }
+          }
+        });
+      }
       return;
     }
 
@@ -886,6 +1328,14 @@ export const Router = {
     root.innerHTML = `
       <div id="login-screen-wrapper" class="min-h-dvh w-full overflow-x-hidden bg-slate-50 flex flex-col justify-center items-center py-3 px-4 sm:py-5 sm:px-6 ${I18n.isRTL() ? 'font-cairo' : ''}">
         <div class="w-full max-w-[410px]">
+          
+          <div class="mb-3">
+            <a href="#" class="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-900 hover:text-blue-700 transition-colors">
+              ${Components.icon('chevron-left', 'w-3.5 h-3.5')}
+              <span>Back to School Website</span>
+            </a>
+          </div>
+
           <div class="text-center mb-3 sm:mb-4">
             ${Components.getLogoHtml('w-16 h-16 sm:w-20 sm:h-20 mx-auto p-0.5 shadow-sm')}
             <h2 class="mt-2 text-xl sm:text-2xl font-extrabold tracking-tight text-blue-900 leading-tight">${I18n.t('auth.signInTitle', 'AL-IMAAMA')}</h2>
@@ -893,32 +1343,17 @@ export const Router = {
             <p class="text-[11px] sm:text-xs text-slate-500 mt-0.5 font-medium">${I18n.t('auth.tagline', 'Smart Student & Payment Management')}</p>
           </div>
 
-          <div class="bg-white py-4 px-5 sm:py-5 sm:px-7 shadow-sm border border-slate-200 border-t-4 border-t-blue-900 rounded-2xl space-y-3.5">
-            <!-- 1-Click Demo Fill Tabs -->
-            <div class="space-y-1">
-              <span class="block text-[10px] font-bold text-slate-400 uppercase tracking-wider">${I18n.t('auth.adminDemo', 'Admin Demo')} / ${I18n.t('auth.teacherDemo', 'Teacher Demo')}</span>
-              <div class="grid grid-cols-2 gap-2">
-                <button type="button" id="fill-admin-btn" class="py-1.5 px-2.5 text-left border border-blue-200 bg-blue-50/60 hover:bg-blue-50 hover:border-blue-600 rounded-xl transition-colors">
-                  <span class="block font-bold text-blue-900 text-xs leading-tight">${I18n.t('auth.adminDemo', 'Admin Demo')}</span>
-                  <span class="block font-mono text-[10px] text-blue-700 truncate">admin@alimaama.demo</span>
-                </button>
-                <button type="button" id="fill-teacher-btn" class="py-1.5 px-2.5 text-left border border-amber-300 bg-amber-50/70 hover:bg-amber-50 hover:border-amber-500 rounded-xl transition-colors">
-                  <span class="block font-bold text-blue-900 text-xs leading-tight">${I18n.t('auth.teacherDemo', 'Teacher Demo')}</span>
-                  <span class="block font-mono text-[10px] text-amber-700 truncate">teacher@alimaama.demo</span>
-                </button>
-              </div>
-            </div>
-
+          <div class="bg-white py-5 px-5 sm:py-6 sm:px-7 shadow-sm border border-slate-200 border-t-4 border-t-blue-900 rounded-2xl">
             <!-- Login Form -->
-            <form id="login-form" class="space-y-3 text-xs">
+            <form id="login-form" class="space-y-3.5 text-xs">
               <div>
                 <label class="block font-semibold text-slate-700 mb-1">${I18n.t('auth.emailLabel', 'Email Address')}</label>
                 <input 
                   type="email" 
                   id="login-email" 
                   required 
-                  placeholder="admin@alimaama.demo"
-                  value="${rememberedEmail || 'admin@alimaama.demo'}"
+                  placeholder="staff@alimaama.edu"
+                  value="${escapeHtml(rememberedEmail || '')}"
                   class="w-full px-3 py-1.5 sm:py-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:bg-white focus:outline-none text-slate-900 font-medium"
                 />
               </div>
@@ -934,7 +1369,7 @@ export const Router = {
                     id="login-password" 
                     required 
                     placeholder="••••••••"
-                    value="Admin123!"
+                    value=""
                     class="w-full px-3 py-1.5 sm:py-2 pr-10 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:bg-white focus:outline-none text-slate-900"
                   />
                   <button type="button" id="toggle-pass-visibility" class="absolute inset-y-0 ${I18n.isRTL() ? 'left-0 pl-3' : 'right-0 pr-3'} flex items-center text-slate-400 hover:text-slate-600">
@@ -968,25 +1403,8 @@ export const Router = {
       </div>
     `;
 
-    // Quick demo fills
-    const adminBtn = document.getElementById('fill-admin-btn');
-    const teacherBtn = document.getElementById('fill-teacher-btn');
     const emailInput = document.getElementById('login-email');
     const passInput = document.getElementById('login-password');
-
-    if (adminBtn) {
-      adminBtn.addEventListener('click', () => {
-        emailInput.value = 'admin@alimaama.demo';
-        passInput.value = 'Admin123!';
-      });
-    }
-
-    if (teacherBtn) {
-      teacherBtn.addEventListener('click', () => {
-        emailInput.value = 'teacher@alimaama.demo';
-        passInput.value = 'Teacher123!';
-      });
-    }
 
     // Toggle password visibility
     const togglePassBtn = document.getElementById('toggle-pass-visibility');

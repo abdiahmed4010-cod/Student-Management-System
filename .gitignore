@@ -24,12 +24,19 @@ db.sqlite3-shm
 db.sqlite3-wal
 backend/staticfiles/
 backend/media/
+backend/private_media/
+backend/logs/
+backend/backups/
 
 # Archives and backups
 *.zip
 *.rar
 *.7z
 *.bak
+*.sql
+*.sql.gz
+*.sql.enc
+*.sha256
 
 # IDE
 .vscode/

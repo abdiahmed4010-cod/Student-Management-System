@@ -20,9 +20,12 @@ Authoritative Specifications:
 
 import hashlib
 import random
+import re
 import time
 import uuid
-from decimal import Decimal
+import calendar
+from datetime import date, timedelta
+from decimal import Decimal, ROUND_HALF_UP
 
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, OperationalError, connection, models, transaction
@@ -33,6 +36,7 @@ from apps.finances.models import (
     FeeStructure,
     Income,
     InvoiceItem,
+    MonthlyFeeStructure,
     StudentInvoice,
     StudentPayment,
 )
@@ -579,6 +583,133 @@ def create_fee_structure(
     return fee
 
 
+def create_monthly_fee_structure(
+    *, classroom, academic_year: str, effective_from: date,
+    monthly_fee: Decimal,
+    created_by=None, currency: str = "USD",
+) -> MonthlyFeeStructure:
+    """Create an immutable monthly fee snapshot and close the previous period."""
+    if effective_from.day != 1:
+        raise ValidationError("Effective From must be the first day of a month.")
+    if classroom.academic_year and academic_year != classroom.academic_year:
+        raise ValidationError("Academic Year must match the selected class's academic year.")
+
+    amount = Decimal(str(monthly_fee))
+    if amount <= Decimal("0.00"):
+        raise ValidationError("Monthly Fee must be greater than zero.")
+
+    with transaction.atomic():
+        # Serializes concurrent schedule creation for this class.
+        from apps.academics.models import Classroom
+        classroom = Classroom.objects.select_for_update().get(pk=classroom.pk)
+        latest = MonthlyFeeStructure.objects.select_for_update().filter(
+            classroom=classroom, is_active=True, effective_to__isnull=True
+        ).order_by("-effective_from").first()
+        if latest and effective_from <= latest.effective_from:
+            raise ValidationError(
+                "A revised fee structure must have a later effective month than the active structure."
+            )
+
+        plan_id = uuid.uuid4()
+        monthly_fee_record = FeeStructure.objects.create(
+            name=f"{classroom.name} Monthly Fee — {effective_from:%Y-%m}",
+            code=f"MFS{plan_id.hex[:20]}M",
+            fee_category="Monthly Fee",
+            default_amount=amount,
+            currency=currency,
+            billing_frequency="Monthly",
+            is_active=True,
+        )
+
+        plan = MonthlyFeeStructure.objects.create(
+            id=plan_id,
+            classroom=classroom,
+            academic_year=academic_year,
+            effective_from=effective_from,
+            monthly_fee_structure=monthly_fee_record,
+            currency=currency,
+            created_by=created_by,
+        )
+        if latest:
+            latest.effective_to = effective_from - timedelta(days=1)
+            latest.is_active = False
+            latest.save(update_fields=["effective_to", "is_active"])
+            FeeStructure.objects.filter(pk__in=[
+                latest.class_fee_structure_id,
+                latest.school_fee_structure_id,
+                latest.other_fee_structure_id,
+                latest.monthly_fee_structure_id,
+            ]).exclude(pk__isnull=True).update(is_active=False)
+        return plan
+
+
+def generate_monthly_fee_invoices(*, month: str) -> dict:
+    """Materialize each eligible student's monthly obligation once, without edits to prior invoices."""
+    try:
+        year, month_number = (int(part) for part in month.split("-", 1))
+        month_start = date(year, month_number, 1)
+    except (ValueError, AttributeError):
+        raise ValidationError("Billing month must use YYYY-MM format.")
+
+    due_date = date(year, month_number, calendar.monthrange(year, month_number)[1])
+    generated = 0
+    already_exists = 0
+    missing_classes = set()
+    with transaction.atomic():
+        students = Student.objects.select_related("classroom").filter(status="Active").order_by("id")
+        for student in students:
+            # Reverse promotion history to determine the student's class for this billing month.
+            billing_class_id = student.classroom_id
+            for promotion in student.promotions.select_related("previous_classroom").order_by("-promoted_date"):
+                if month_start < promotion.promoted_date:
+                    billing_class_id = promotion.previous_classroom_id
+                else:
+                    break
+
+            from apps.academics.models import Classroom
+            billing_academic_year = Classroom.objects.filter(pk=billing_class_id).values_list(
+                "academic_year", flat=True
+            ).first()
+            plan = MonthlyFeeStructure.objects.filter(
+                classroom_id=billing_class_id,
+                academic_year=billing_academic_year,
+                effective_from__lte=month_start,
+            ).filter(
+                models.Q(effective_to__isnull=True) | models.Q(effective_to__gte=month_start)
+            ).select_related(
+                "class_fee_structure", "school_fee_structure", "other_fee_structure", "monthly_fee_structure"
+            ).order_by("-effective_from", "-created_at").first()
+            if not plan:
+                missing_classes.add(str(billing_class_id))
+                continue
+            if plan.monthly_fee <= Decimal("0.00"):
+                missing_classes.add(str(billing_class_id))
+                continue
+
+            # Existing invoice is the immutable snapshot; never reprice or replace it.
+            with transaction.atomic():
+                Student.objects.select_for_update().filter(pk=student.pk).exists()
+                existing = StudentInvoice.objects.filter(student=student, month=month).first()
+                if existing:
+                    already_exists += 1
+                    continue
+                invoice = generate_student_invoice(
+                    student=student,
+                    month=month,
+                    due_date=due_date,
+                    fee_items=[
+                        {"fee_structure": plan.monthly_fee_structure, "amount": plan.monthly_fee, "description": "Monthly Fee"},
+                    ],
+                )
+                generated += int(invoice is not None)
+    return {
+        "month": month,
+        "generated": generated,
+        "already_exists": already_exists,
+        "classes_without_fee_structure": sorted(missing_classes),
+    }
+
+
 def generate_student_invoice(
     *,
     student: Student,
@@ -717,6 +848,50 @@ def record_expense(
 # Ledger Views & Financial Overview Reporting
 # =========================================================================
 
+_MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+_TWO_DP = Decimal("0.01")
+
+
+def quantize_money(amount) -> Decimal:
+    """Quantize a monetary value to 2 decimal places using Decimal ROUND_HALF_UP."""
+    if amount is None:
+        return Decimal("0.00")
+    dec = amount if isinstance(amount, Decimal) else Decimal(str(amount))
+    return dec.quantize(_TWO_DP, rounding=ROUND_HALF_UP)
+
+
+def parse_month_bounds(month: str) -> tuple[date, date]:
+    """Strictly parse YYYY-MM into inclusive (first_day, last_day) date bounds."""
+    if not isinstance(month, str) or not _MONTH_RE.match(month.strip()):
+        raise ValidationError("Billing month must use YYYY-MM format.")
+    year, month_num = (int(part) for part in month.strip().split("-", 1))
+    last_day = calendar.monthrange(year, month_num)[1]
+    return date(year, month_num, 1), date(year, month_num, last_day)
+
+
+def parse_iso_date(value, field_name: str = "date") -> date:
+    """Strictly parse a YYYY-MM-DD string or date object into a date."""
+    if isinstance(value, date):
+        return value
+    if not isinstance(value, str):
+        raise ValidationError(f"{field_name} must use YYYY-MM-DD format.")
+    try:
+        return date.fromisoformat(value.strip())
+    except ValueError as exc:
+        raise ValidationError(f"{field_name} must use YYYY-MM-DD format.") from exc
+
+
+def _resolve_academic_year_bounds(academic_year: str | None) -> tuple[date, date] | None:
+    """Resolve optional AcademicYear start/end dates when registered in academics."""
+    if not academic_year:
+        return None
+    from apps.academics.models import AcademicYear
+
+    ay = AcademicYear.objects.filter(name=academic_year).only("start_date", "end_date").first()
+    if ay and ay.start_date and ay.end_date:
+        return ay.start_date, ay.end_date
+    return None
+
 
 def get_student_fee_ledger(*, month: str = None, class_id: str = None) -> list[dict]:
     """
@@ -732,22 +907,28 @@ def get_student_fee_ledger(*, month: str = None, class_id: str = None) -> list[d
 
     ledger_rows = []
     for student in students_qs:
-        invoices_qs = student.invoices.all()
+        invoices_qs = student.invoices.exclude(status=StudentInvoice.STATUS_CANCELLED)
         if month:
             invoices_qs = invoices_qs.filter(month=month)
 
-        total_due = invoices_qs.aggregate(total=models.Sum("total_amount_due"))["total"] or Decimal("0.00")
-        total_paid = invoices_qs.aggregate(total=models.Sum("total_amount_paid"))["total"] or Decimal("0.00")
-        outstanding = max(Decimal("0.00"), total_due - total_paid)
+        total_due = quantize_money(
+            invoices_qs.aggregate(total=models.Sum("total_amount_due"))["total"] or Decimal("0.00")
+        )
+        total_paid = quantize_money(
+            invoices_qs.aggregate(total=models.Sum("total_amount_paid"))["total"] or Decimal("0.00")
+        )
+        outstanding = quantize_money(max(Decimal("0.00"), total_due - total_paid))
 
-        if total_paid >= total_due and total_due > Decimal("0.00"):
-            status = "Paid"
+        if total_due > Decimal("0.00") and total_paid >= total_due:
+            status = StudentInvoice.STATUS_PAID
         elif total_paid > Decimal("0.00"):
-            status = "Partially Paid"
+            status = StudentInvoice.STATUS_PARTIALLY_PAID
         else:
-            status = "Unpaid"
+            status = StudentInvoice.STATUS_UNPAID
 
-        payments_qs = student.payments.filter(transaction_type="Payment")
+        payments_qs = student.payments.filter(
+            transaction_type=StudentPayment.TX_PAYMENT
+        ).exclude(invoice__status=StudentInvoice.STATUS_CANCELLED)
         if month:
             payments_qs = payments_qs.filter(month=month)
 
@@ -768,58 +949,172 @@ def get_student_fee_ledger(*, month: str = None, class_id: str = None) -> list[d
     return ledger_rows
 
 
-def get_financial_overview(*, month: str = None, start_date=None, end_date=None) -> dict:
+def get_dashboard_fee_summary(
+    *,
+    month: str = None,
+    start_date=None,
+    end_date=None,
+    academic_year: str = None,
+    class_id: str = None,
+    as_of_date: date = None,
+) -> dict:
+    """
+    Computes authoritative student invoice/fee obligation KPIs using
+    StudentInvoice.STATUS_* constants and pure Decimal arithmetic.
+    - Excludes Cancelled invoices from obligations, outstanding totals, and active counts.
+    - Includes both Unpaid and Partially Paid invoices in outstanding_fees.
+    - Derives overdue_count from due_date < as_of_date on outstanding invoices.
+    """
+    today = as_of_date or timezone.localdate()
+    parsed_start = parse_iso_date(start_date, "start_date") if start_date else None
+    parsed_end = parse_iso_date(end_date, "end_date") if end_date else None
+    if parsed_start and parsed_end and parsed_start > parsed_end:
+        raise ValidationError("start_date cannot be after end_date.")
+    if month:
+        parse_month_bounds(month)
+
+    invoices_qs = StudentInvoice.objects.all()
+    if month:
+        invoices_qs = invoices_qs.filter(month=month.strip())
+    else:
+        if parsed_start:
+            invoices_qs = invoices_qs.filter(due_date__gte=parsed_start)
+        if parsed_end:
+            invoices_qs = invoices_qs.filter(due_date__lte=parsed_end)
+
+    if academic_year:
+        invoices_qs = invoices_qs.filter(student__classroom__academic_year=academic_year.strip())
+    if class_id:
+        invoices_qs = invoices_qs.filter(student__classroom_id=class_id)
+
+    cancelled_count = invoices_qs.filter(status=StudentInvoice.STATUS_CANCELLED).count()
+    active_invoices = invoices_qs.exclude(status=StudentInvoice.STATUS_CANCELLED)
+
+    total_fee_obligation = Decimal("0.00")
+    outstanding_fees = Decimal("0.00")
+    partial_payments_total = Decimal("0.00")
+    paid_count = 0
+    partially_paid_count = 0
+    unpaid_count = 0
+    overdue_count = 0
+
+    for inv in active_invoices.only("total_amount_due", "total_amount_paid", "status", "due_date"):
+        due = inv.total_amount_due or Decimal("0.00")
+        paid = inv.total_amount_paid or Decimal("0.00")
+        balance = max(Decimal("0.00"), due - paid)
+        total_fee_obligation += due
+
+        if inv.status == StudentInvoice.STATUS_PAID:
+            paid_count += 1
+        elif inv.status == StudentInvoice.STATUS_PARTIALLY_PAID:
+            partially_paid_count += 1
+            outstanding_fees += balance
+            partial_payments_total += paid
+            if inv.due_date and inv.due_date < today:
+                overdue_count += 1
+        elif inv.status == StudentInvoice.STATUS_UNPAID:
+            unpaid_count += 1
+            outstanding_fees += balance
+            if inv.due_date and inv.due_date < today:
+                overdue_count += 1
+
+    return {
+        "total_fee_obligation": quantize_money(total_fee_obligation),
+        "outstanding_fees": quantize_money(outstanding_fees),
+        "partial_payments_total": quantize_money(partial_payments_total),
+        "paid_count": paid_count,
+        "partially_paid_count": partially_paid_count,
+        "unpaid_count": unpaid_count,
+        "overdue_count": overdue_count,
+        "cancelled_count": cancelled_count,
+    }
+
+
+def get_financial_overview(
+    *,
+    month: str = None,
+    start_date=None,
+    end_date=None,
+    academic_year: str = None,
+    class_id: str = None,
+) -> dict:
     """
     Computes overall financial summary metrics without double-counting:
-    - studentFeeCollections ($): net tuition payments (Payments minus Reversals/Refunds)
-    - otherIncome ($): general non-tuition revenues from Income table
-    - totalIncome ($): studentFeeCollections + otherIncome
-    - totalExpenses ($): expenditures from Expense table
-    - netBalance ($): totalIncome - totalExpenses
+    - student_fee_collections ($): net tuition payments (Payments minus Reversals/Refunds)
+    - other_income ($): general non-tuition revenues from Income table
+    - total_income ($): student_fee_collections + other_income
+    - total_expenses ($): expenditures from Expense table
+    - net_balance ($): total_income - total_expenses
     """
-    payments_qs = StudentPayment.objects.all()
+    parsed_start = parse_iso_date(start_date, "start_date") if start_date else None
+    parsed_end = parse_iso_date(end_date, "end_date") if end_date else None
+    if parsed_start and parsed_end and parsed_start > parsed_end:
+        raise ValidationError("start_date cannot be after end_date.")
+
+    payments_qs = StudentPayment.objects.exclude(
+        invoice__status=StudentInvoice.STATUS_CANCELLED
+    )
     incomes_qs = Income.objects.all()
     expenses_qs = Expense.objects.all()
 
+    if academic_year:
+        clean_ay = academic_year.strip()
+        payments_qs = payments_qs.filter(student__classroom__academic_year=clean_ay)
+        ay_bounds = _resolve_academic_year_bounds(clean_ay)
+        if ay_bounds:
+            ay_start, ay_end = ay_bounds
+            incomes_qs = incomes_qs.filter(date__gte=ay_start, date__lte=ay_end)
+            expenses_qs = expenses_qs.filter(date__gte=ay_start, date__lte=ay_end)
+
+    if class_id:
+        payments_qs = payments_qs.filter(student__classroom_id=class_id)
+
     if month:
-        payments_qs = payments_qs.filter(month=month)
-        incomes_qs = incomes_qs.filter(date__startswith=month)
-        expenses_qs = expenses_qs.filter(date__startswith=month)
+        month_start, month_end = parse_month_bounds(month)
+        payments_qs = payments_qs.filter(month=month.strip())
+        incomes_qs = incomes_qs.filter(date__gte=month_start, date__lte=month_end)
+        expenses_qs = expenses_qs.filter(date__gte=month_start, date__lte=month_end)
     else:
-        if start_date:
-            payments_qs = payments_qs.filter(payment_date__gte=start_date)
-            incomes_qs = incomes_qs.filter(date__gte=start_date)
-            expenses_qs = expenses_qs.filter(date__gte=start_date)
-        if end_date:
-            payments_qs = payments_qs.filter(payment_date__lte=end_date)
-            incomes_qs = incomes_qs.filter(date__lte=end_date)
-            expenses_qs = expenses_qs.filter(date__lte=end_date)
+        if parsed_start:
+            payments_qs = payments_qs.filter(payment_date__gte=parsed_start)
+            incomes_qs = incomes_qs.filter(date__gte=parsed_start)
+            expenses_qs = expenses_qs.filter(date__gte=parsed_start)
+        if parsed_end:
+            payments_qs = payments_qs.filter(payment_date__lte=parsed_end)
+            incomes_qs = incomes_qs.filter(date__lte=parsed_end)
+            expenses_qs = expenses_qs.filter(date__lte=parsed_end)
 
     # Net student fee collections: Payments - (Reversals + Refunds)
-    gross_payments = (
-        payments_qs.filter(transaction_type="Payment").aggregate(
+    gross_payments = quantize_money(
+        payments_qs.filter(transaction_type=StudentPayment.TX_PAYMENT).aggregate(
             total=models.Sum("amount_paid")
         )["total"]
         or Decimal("0.00")
     )
-    total_reversals = (
-        payments_qs.filter(transaction_type="Reversal").aggregate(
+    total_reversals = quantize_money(
+        payments_qs.filter(transaction_type=StudentPayment.TX_REVERSAL).aggregate(
             total=models.Sum("amount_paid")
         )["total"]
         or Decimal("0.00")
     )
-    total_refunds = (
-        payments_qs.filter(transaction_type="Refund").aggregate(
+    total_refunds = quantize_money(
+        payments_qs.filter(transaction_type=StudentPayment.TX_REFUND).aggregate(
             total=models.Sum("amount_paid")
         )["total"]
         or Decimal("0.00")
     )
-    net_student_fees = max(Decimal("0.00"), gross_payments - total_reversals - total_refunds)
+    net_student_fees = quantize_money(
+        max(Decimal("0.00"), gross_payments - total_reversals - total_refunds)
+    )
 
-    other_income = incomes_qs.aggregate(total=models.Sum("amount"))["total"] or Decimal("0.00")
-    total_income = net_student_fees + other_income
-    total_expenses = expenses_qs.aggregate(total=models.Sum("amount"))["total"] or Decimal("0.00")
-    net_balance = total_income - total_expenses
+    other_income = quantize_money(
+        incomes_qs.aggregate(total=models.Sum("amount"))["total"] or Decimal("0.00")
+    )
+    total_income = quantize_money(net_student_fees + other_income)
+    total_expenses = quantize_money(
+        expenses_qs.aggregate(total=models.Sum("amount"))["total"] or Decimal("0.00")
+    )
+    net_balance = quantize_money(total_income - total_expenses)
 
     return {
         "student_fee_collections": net_student_fees,

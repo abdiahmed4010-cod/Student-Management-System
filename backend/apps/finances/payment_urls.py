@@ -14,6 +14,7 @@ from apps.finances.views import (
     FeeStructureViewSet,
     FinancialOverviewView,
     IncomeViewSet,
+    MonthlyFeeStructureViewSet,
     ReceiptLookupView,
     StudentFeeLedgerView,
     StudentInvoiceViewSet,
@@ -22,6 +23,7 @@ from apps.finances.views import (
 
 router = DefaultRouter()
 router.register(r"fee-structures", FeeStructureViewSet, basename="fee-structure")
+router.register(r"monthly-fee-structures", MonthlyFeeStructureViewSet, basename="monthly-fee-structure")
 router.register(r"invoices", StudentInvoiceViewSet, basename="student-invoice")
 router.register(r"transactions", StudentPaymentViewSet, basename="payment-transaction")
 router.register(r"payments", StudentPaymentViewSet, basename="student-payment")

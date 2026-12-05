@@ -158,6 +158,11 @@ def check_permission(user: User, module: str, action: str, obj: object = None) -
     if not user or not user.is_authenticated or not user.is_active or user.status != "Active":
         return False
 
+    if getattr(user, "role", None) not in {"ADMIN", "TEACHER"}:
+        return False
+    if getattr(user, "is_superuser", False) and user.role != "ADMIN":
+        return False
+
     module = (module or "").strip().lower()
     if module not in VALID_MODULES:
         return False
@@ -197,54 +202,90 @@ def check_permission(user: User, module: str, action: str, obj: object = None) -
     return True
 
 
+def _teacher_assigned_to_classroom(teacher, classroom) -> bool:
+    """Returns True iff teacher is homeroom teacher or explicitly assigned to classroom."""
+    if not teacher or not classroom:
+        return False
+    from apps.academics.models import TeacherClassAssignment
+
+    return (
+        classroom.teacher_id == teacher.id
+        or TeacherClassAssignment.objects.filter(
+            teacher=teacher,
+            classroom=classroom,
+        ).exists()
+    )
+
+
 def check_object_boundary(user: User, module: str, action: str, obj: object) -> bool:
     """
-    Evaluates object-level boundary rules for teachers:
-    - Class allocation boundary: assigned classrooms / homerooms only.
-    - Subject allocation boundary: assigned subjects only.
+    Fail-closed evaluation of object-level boundary rules for teachers:
+    - Classroom: homeroom or TeacherClassAssignment.
+    - Subject: assigned to subject's classroom AND TeacherSubjectAssignment.
+    - Teacher: own Teacher profile only.
+    - Student: student's classroom is assigned to teacher.
+    - AttendanceRecord: record's classroom (or student's classroom) is assigned to teacher.
+    - Examination: assigned to examination's classroom AND examination's subject.
+    - ExaminationMark: assigned to examination's classroom AND mark's subject.
+    - Any unsupported/unknown model: denied (fail closed).
     """
     teacher = getattr(user, "teacher", None)
-    if not teacher:
+    if not teacher or obj is None:
         return False
 
-    # Classroom object check
-    if hasattr(obj, "teacher_id") and hasattr(obj, "teacher_assignments"):
-        # obj is a Classroom
-        is_homeroom = (obj.teacher_id == teacher.id)
-        is_assigned = obj.teacher_assignments.filter(teacher=teacher).exists()
-        return is_homeroom or is_assigned
+    from apps.academics.models import Classroom, Subject, Teacher, TeacherSubjectAssignment
+    from apps.attendance.models import AttendanceRecord
+    from apps.examinations.models import Examination, ExaminationMark
+    from apps.students.models import Student
 
-    # Student object check
-    if hasattr(obj, "classroom"):
-        classroom = getattr(obj, "classroom", None)
-        if not classroom:
-            return False
-        is_homeroom = (classroom.teacher_id == teacher.id)
-        is_assigned = classroom.teacher_assignments.filter(teacher=teacher).exists()
-        return is_homeroom or is_assigned
+    if isinstance(obj, Classroom):
+        return _teacher_assigned_to_classroom(teacher, obj)
 
-    # Attendance record check
-    if hasattr(obj, "classroom_id") or hasattr(obj, "student"):
+    if isinstance(obj, Subject):
+        return (
+            _teacher_assigned_to_classroom(teacher, getattr(obj, "classroom", None))
+            and TeacherSubjectAssignment.objects.filter(
+                teacher=teacher,
+                subject=obj,
+            ).exists()
+        )
+
+    if isinstance(obj, Teacher):
+        return obj.id == teacher.id
+
+    if isinstance(obj, Student):
+        return _teacher_assigned_to_classroom(teacher, getattr(obj, "classroom", None))
+
+    if isinstance(obj, AttendanceRecord):
         classroom = getattr(obj, "classroom", None)
-        if not classroom and hasattr(obj, "student"):
+        if not classroom and getattr(obj, "student_id", None):
             classroom = getattr(obj.student, "classroom", None)
-        if classroom:
-            is_homeroom = (classroom.teacher_id == teacher.id)
-            is_assigned = classroom.teacher_assignments.filter(teacher=teacher).exists()
-            return is_homeroom or is_assigned
+        return _teacher_assigned_to_classroom(teacher, classroom)
 
-    # Examination Mark check
-    if hasattr(obj, "examination") and hasattr(obj, "subject"):
-        # Must be assigned to teach this subject
-        from apps.academics.models import TeacherSubjectAssignment
-        is_assigned = TeacherSubjectAssignment.objects.filter(
+    if isinstance(obj, Examination):
+        if not _teacher_assigned_to_classroom(teacher, getattr(obj, "classroom", None)):
+            return False
+        if not getattr(obj, "subject_id", None):
+            return False
+        return TeacherSubjectAssignment.objects.filter(
             teacher=teacher,
-            subject=obj.subject,
+            subject_id=obj.subject_id,
         ).exists()
-        return is_assigned
 
-    # Default to permitted if module permission granted and no specific object rule applies
-    return True
+    if isinstance(obj, ExaminationMark):
+        examination = getattr(obj, "examination", None)
+        if examination is not None:
+            if not _teacher_assigned_to_classroom(teacher, getattr(examination, "classroom", None)):
+                return False
+        if not getattr(obj, "subject_id", None):
+            return False
+        return TeacherSubjectAssignment.objects.filter(
+            teacher=teacher,
+            subject_id=obj.subject_id,
+        ).exists()
+
+    # Fail closed for any unsupported or non-teacher-scoped model
+    return False
 
 
 @transaction.atomic
@@ -409,7 +450,14 @@ def get_user_effective_permissions(user: User) -> dict:
             }
             continue
 
-        if not user or not user.is_authenticated or not user.is_active or user.status != "Active":
+        if (
+            not user
+            or not user.is_authenticated
+            or not user.is_active
+            or user.status != "Active"
+            or getattr(user, "role", None) not in {"ADMIN", "TEACHER"}
+            or (getattr(user, "is_superuser", False) and user.role != "ADMIN")
+        ):
             output[mod] = {
                 "view": False,
                 "add": False,
@@ -474,45 +522,125 @@ def get_user_effective_permissions(user: User) -> dict:
     return output
 
 
-# Queryset Scoping Helpers for ViewSets (Phase 2 Section 2.1.1 Subsection 4)
-def get_scoped_students_queryset(user: User):
-    """Returns Student QuerySet scoped to user's permitted boundary."""
-    from apps.students.models import Student
+# Queryset Scoping Helpers for ViewSets (Phase 2 Section 2.1.1 & DEP-12)
+def _is_valid_active_account(user: User) -> bool:
+    if not user or not getattr(user, "is_authenticated", False):
+        return False
+    if not getattr(user, "is_active", False) or getattr(user, "status", None) != "Active":
+        return False
+    role = getattr(user, "role", None)
+    if role not in {"ADMIN", "TEACHER"}:
+        return False
+    if getattr(user, "is_superuser", False) and role != "ADMIN":
+        return False
+    return True
 
-    if not user or not user.is_authenticated or not user.is_active:
-        return Student.objects.none()
 
-    if user.is_superuser or user.role == "ADMIN":
-        return Student.objects.all().select_related("classroom")
-
-    if user.role == "TEACHER":
-        teacher = getattr(user, "teacher", None)
-        if not teacher:
-            return Student.objects.none()
-        return Student.objects.filter(
-            models.Q(classroom__teacher=teacher)
-            | models.Q(classroom__teacher_assignments__teacher=teacher)
-        ).distinct().select_related("classroom")
-
-    return Student.objects.none()
+def get_active_teacher_profile(user: User):
+    """
+    Returns the linked active Teacher profile for an active TEACHER user, or None.
+    Fails closed when the user is inactive, not a TEACHER, unlinked, or the Teacher
+    profile itself is deactivated (`account_status != 'Active'`).
+    """
+    if not _is_valid_active_account(user) or user.role != "TEACHER":
+        return None
+    teacher = getattr(user, "teacher", None)
+    if not teacher or getattr(teacher, "account_status", None) != "Active":
+        return None
+    return teacher
 
 
 def get_scoped_classrooms_queryset(user: User):
-    """Returns Classroom QuerySet scoped to user's permitted boundary."""
+    """Returns Classroom QuerySet scoped to user's permitted boundary (fail-closed)."""
     from apps.academics.models import Classroom
 
-    if not user or not user.is_authenticated or not user.is_active:
+    if not _is_valid_active_account(user):
         return Classroom.objects.none()
 
-    if user.is_superuser or user.role == "ADMIN":
+    if user.role == "ADMIN":
         return Classroom.objects.all()
 
-    if user.role == "TEACHER":
-        teacher = getattr(user, "teacher", None)
-        if not teacher:
-            return Classroom.objects.none()
-        return Classroom.objects.filter(
-            models.Q(teacher=teacher) | models.Q(teacher_assignments__teacher=teacher)
-        ).distinct()
+    teacher = get_active_teacher_profile(user)
+    if not teacher:
+        return Classroom.objects.none()
+    return Classroom.objects.filter(
+        models.Q(teacher=teacher) | models.Q(teacher_assignments__teacher=teacher)
+    ).distinct()
 
-    return Classroom.objects.none()
+
+def get_scoped_students_queryset(user: User):
+    """Returns Student QuerySet scoped to user's permitted boundary (fail-closed)."""
+    from apps.students.models import Student
+
+    if not _is_valid_active_account(user):
+        return Student.objects.none()
+
+    if user.role == "ADMIN":
+        return Student.objects.all().select_related("classroom")
+
+    teacher = get_active_teacher_profile(user)
+    if not teacher:
+        return Student.objects.none()
+    assigned_class_ids = get_scoped_classrooms_queryset(user).values("id")
+    return Student.objects.filter(classroom_id__in=assigned_class_ids).select_related("classroom")
+
+
+def get_scoped_subjects_queryset(user: User):
+    """
+    Returns Subject QuerySet scoped to user's permitted boundary (fail-closed).
+    For TEACHER users, requires BOTH an active Teacher profile, assignment to the
+    subject's classroom, AND explicit TeacherSubjectAssignment to the subject.
+    """
+    from apps.academics.models import Subject
+
+    if not _is_valid_active_account(user):
+        return Subject.objects.none()
+
+    if user.role == "ADMIN":
+        return Subject.objects.all().select_related("classroom")
+
+    teacher = get_active_teacher_profile(user)
+    if not teacher:
+        return Subject.objects.none()
+    assigned_class_ids = get_scoped_classrooms_queryset(user).values("id")
+    return Subject.objects.filter(
+        classroom_id__in=assigned_class_ids,
+        teacher_assignments__teacher=teacher,
+    ).distinct().select_related("classroom")
+
+
+def get_scoped_teachers_queryset(user: User):
+    """
+    Returns Teacher QuerySet scoped to user's permitted boundary (fail-closed).
+    TEACHER users can only inspect their own active Teacher profile.
+    """
+    from apps.academics.models import Teacher
+
+    if not _is_valid_active_account(user):
+        return Teacher.objects.none()
+
+    if user.role == "ADMIN":
+        return Teacher.objects.all()
+
+    teacher = get_active_teacher_profile(user)
+    if not teacher:
+        return Teacher.objects.none()
+    return Teacher.objects.filter(pk=teacher.pk, account_status="Active")
+
+
+def is_teacher_assigned_to_classroom(user: User, classroom) -> bool:
+    """Checks whether an active TEACHER user is explicitly assigned to `classroom`."""
+    teacher = get_active_teacher_profile(user)
+    if not teacher or classroom is None:
+        return False
+    return get_scoped_classrooms_queryset(user).filter(pk=classroom.pk).exists()
+
+
+def is_teacher_assigned_to_subject(user: User, classroom, subject) -> bool:
+    """Checks whether an active TEACHER user is assigned to BOTH `classroom` and `subject`."""
+    teacher = get_active_teacher_profile(user)
+    if not teacher or classroom is None or subject is None:
+        return False
+    if subject.classroom_id != classroom.id:
+        return False
+    return get_scoped_subjects_queryset(user).filter(pk=subject.pk, classroom_id=classroom.id).exists()

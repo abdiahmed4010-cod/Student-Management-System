@@ -34,9 +34,8 @@ async function it(name, fn) {
 async function runTests() {
   console.log('\n=== Dashboard API Tests ===');
 
-  // Mock token for auth
-  localStorage.setItem('alimaama_access_token', 'mock-access-token');
-  localStorage.setItem('alimaama_refresh_token', 'mock-refresh-token');
+  // Mock in-memory access token for auth (refresh token is HttpOnly cookie-only)
+  ApiClient.setAccessToken('mock-access-token');
 
   // Capture endpoint used by ApiClient.get
   let capturedEndpoint = null;

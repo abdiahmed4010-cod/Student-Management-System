@@ -11,6 +11,7 @@ from django.test import TestCase
 from rest_framework import status
 from rest_framework.test import APITestCase
 
+from apps.accounts.rbac import provision_user_permissions
 from apps.core.models import SystemSetting
 
 User = get_user_model()
@@ -79,6 +80,7 @@ class DashboardMetricsAPITests(APITestCase):
             full_name="Admin Metrics User",
             role="ADMIN",
         )
+        provision_user_permissions(self.admin_user, "full_admin")
         self.teacher_user = User.objects.create_user(
             email="teacher_metrics@test.com",
             password="StrongPassword123!",
@@ -102,6 +104,10 @@ class DashboardMetricsAPITests(APITestCase):
         self.assertIn("attendanceToday", data)
         self.assertIn("monthlyFeesCollected", data)
         self.assertIn("outstandingFees", data)
+        self.assertIn("totalFeeObligation", data)
+        self.assertIn("otherIncome", data)
+        self.assertIn("totalExpenses", data)
+        self.assertIn("netBalance", data)
         self.assertIn("classDistribution", data)
 
     def test_teacher_metrics_has_zero_financial_exposure(self):
@@ -109,9 +115,22 @@ class DashboardMetricsAPITests(APITestCase):
         res = self.client.get("/api/v1/dashboard/metrics/")
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         data = res.json()
-        self.assertEqual(data["monthlyFeesCollected"], 0.0)
-        self.assertEqual(data["outstandingFees"], 0.0)
-        self.assertEqual(data["totalFeeObligation"], 0.0)
+        for forbidden_key in (
+            "monthlyFeesCollected",
+            "grossPaymentsCollected",
+            "totalReversals",
+            "totalRefunds",
+            "outstandingFees",
+            "totalFeeObligation",
+            "feeStatusSummary",
+            "partialPaymentsTotal",
+            "otherIncome",
+            "totalIncome",
+            "totalExpenses",
+            "netBalance",
+            "recentTransactions",
+        ):
+            self.assertNotIn(forbidden_key, data)
         self.assertIn("attendancePercentage", data)
         self.assertIn("totalClasses", data)
 

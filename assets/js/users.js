@@ -6,7 +6,7 @@
 import { Data } from './data.js';
 import { Auth } from './auth.js';
 import { Permissions } from './permissions.js';
-import { Components } from './components.js';
+import { Components, escapeHtml, trustedHtml } from './components.js';
 
 export const UsersView = {
   render(container) {
@@ -62,37 +62,37 @@ export const UsersView = {
 
                   return `
                     <tr class="hover:bg-slate-50/80 transition-colors">
-                      <td class="py-3 px-4 font-mono font-medium text-blue-600">${u.id}</td>
+                      <td class="py-3 px-4 font-mono font-medium text-blue-600">${escapeHtml(u.id)}</td>
                       <td class="py-3 px-4 font-semibold text-slate-900">
-                        ${u.fullName} ${isCurrent ? '<span class="ml-1 text-[10px] text-blue-600 font-medium">(You)</span>' : ''}
-                        ${teacher ? `<span class="block text-[11px] text-slate-400 font-normal">Linked: ${teacher.fullName}</span>` : ''}
+                        ${escapeHtml(u.fullName)} ${isCurrent ? '<span class="ml-1 text-[10px] text-blue-600 font-medium">(You)</span>' : ''}
+                        ${teacher ? `<span class="block text-[11px] text-slate-400 font-normal">Linked: ${escapeHtml(teacher.teacherCode ? `${teacher.teacherCode} · ` : '')}${escapeHtml(teacher.fullName)}</span>` : ''}
                       </td>
-                      <td class="py-3 px-4 font-mono text-slate-600">${u.email}</td>
+                      <td class="py-3 px-4 font-mono text-slate-600">${escapeHtml(u.email)}</td>
                       <td class="py-3 px-4">
                         <span class="inline-block px-2.5 py-0.5 rounded text-[11px] font-semibold ${
                           u.role === 'ADMIN' ? 'bg-blue-50 text-blue-800 border border-blue-200' : 'bg-slate-100 text-slate-700 border border-slate-200'
                         }">
-                          ${u.role}
+                          ${escapeHtml(u.role)}
                         </span>
                       </td>
                       <td class="py-3 px-4">
                         <span class="inline-block px-2 py-0.5 rounded text-[11px] font-medium ${
                           u.status === 'Active' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
                         }">
-                          ${u.status}
+                          ${escapeHtml(u.status)}
                         </span>
                       </td>
-                      <td class="py-3 px-4 tabular-nums text-slate-400">${u.createdAt || '2025-08-01'}</td>
+                      <td class="py-3 px-4 tabular-nums text-slate-400">${escapeHtml(u.createdAt || '2025-08-01')}</td>
                       <td class="py-3 px-4 text-right whitespace-nowrap">
                         <div class="inline-flex items-center gap-1">
-                          <button class="edit-user-btn p-1.5 text-slate-400 hover:text-amber-600 hover:bg-slate-50 rounded-md" data-id="${u.id}" title="Edit User">
+                          <button class="edit-user-btn p-1.5 text-slate-400 hover:text-amber-600 hover:bg-slate-50 rounded-md" data-id="${escapeHtml(u.id)}" title="Edit User">
                             ${Components.icon('edit', 'w-4 h-4')}
                           </button>
-                          <button class="reset-pass-btn p-1.5 text-slate-400 hover:text-blue-600 hover:bg-slate-50 rounded-md" data-id="${u.id}" title="Reset Password">
+                          <button class="reset-pass-btn p-1.5 text-slate-400 hover:text-blue-600 hover:bg-slate-50 rounded-md" data-id="${escapeHtml(u.id)}" title="Reset Password">
                             ${Components.icon('lock', 'w-4 h-4')}
                           </button>
                           ${!isCurrent ? `
-                            <button class="toggle-status-btn p-1.5 ${u.status === 'Active' ? 'text-slate-400 hover:text-rose-600' : 'text-slate-400 hover:text-emerald-600'} hover:bg-slate-50 rounded-md" data-id="${u.id}" title="${u.status === 'Active' ? 'Deactivate' : 'Activate'}">
+                            <button class="toggle-status-btn p-1.5 ${u.status === 'Active' ? 'text-slate-400 hover:text-rose-600' : 'text-slate-400 hover:text-emerald-600'} hover:bg-slate-50 rounded-md" data-id="${escapeHtml(u.id)}" title="${u.status === 'Active' ? 'Deactivate' : 'Activate'}">
                               ${Components.icon('shield-check', 'w-4 h-4')}
                             </button>
                           ` : ''}
@@ -133,29 +133,108 @@ export const UsersView = {
         const user = users.find(u => u.id === btn.dataset.id);
         if (!user) return;
 
-        Components.confirmDialog({
-          title: `Reset Password for ${user.fullName}`,
-          message: `Are you sure you want to reset the password for <strong>${user.email}</strong>? The demo password will be reset to: <code class="font-mono bg-slate-100 px-1.5 py-0.5 rounded text-blue-700">DemoPass123!</code>`,
-          confirmText: 'Reset Password',
-          onConfirm: () => {
-            Data.resetUserPassword(user.id, 'DemoPass123!');
-            Components.showToast(`Password for ${user.email} reset to: DemoPass123!`, 'success', 5000);
-            this.render(container);
-          }
-        });
+        const resetContent = `
+          <form id="reset-password-form" class="space-y-4 text-xs">
+            <p class="text-slate-600">
+              Set a new temporary password for <strong>${escapeHtml(user.email)}</strong>.
+              Default or demo passwords are not permitted.
+            </p>
+            <div>
+              <label class="block font-semibold text-slate-700 mb-1">New Password <span class="text-rose-500">*</span></label>
+              <input
+                type="password"
+                name="newPassword"
+                required
+                minlength="8"
+                autocomplete="new-password"
+                placeholder="Enter a strong password (min. 8 chars)"
+                class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label class="block font-semibold text-slate-700 mb-1">Confirm New Password <span class="text-rose-500">*</span></label>
+              <input
+                type="password"
+                name="confirmPassword"
+                required
+                minlength="8"
+                autocomplete="new-password"
+                placeholder="Re-enter the new password"
+                class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none"
+              />
+            </div>
+            <div id="reset-pass-error" class="hidden text-xs p-2.5 rounded-lg bg-rose-50 text-rose-800 border border-rose-200 font-medium"></div>
+            <div class="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
+              <button type="button" id="cancel-reset-pass-btn" class="px-4 py-2 text-xs font-medium text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50">Cancel</button>
+              <button type="submit" class="px-4 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm">Reset Password</button>
+            </div>
+          </form>
+        `;
+
+        Components.openModal(resetContent, `Reset Password: ${user.fullName}`, { maxWidth: 'max-w-md' });
+        const cancelBtn = document.getElementById('cancel-reset-pass-btn');
+        if (cancelBtn) cancelBtn.addEventListener('click', () => Components.closeModal());
+
+        const resetForm = document.getElementById('reset-password-form');
+        if (resetForm) {
+          resetForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const fd = new FormData(resetForm);
+            const newPassword = String(fd.get('newPassword') || '');
+            const confirmPassword = String(fd.get('confirmPassword') || '');
+            const errBox = document.getElementById('reset-pass-error');
+
+            if (newPassword.length < 8) {
+              if (errBox) {
+                errBox.textContent = 'New password must be at least 8 characters long.';
+                errBox.classList.remove('hidden');
+              }
+              return;
+            }
+            if (newPassword !== confirmPassword) {
+              if (errBox) {
+                errBox.textContent = 'New password and confirmation do not match.';
+                errBox.classList.remove('hidden');
+              }
+              return;
+            }
+
+            try {
+              await Data.resetUserPassword(user.id, newPassword);
+              Components.closeModal();
+              Components.showToast(`Password updated successfully for ${user.email}.`, 'success', 5000);
+              this.render(container);
+            } catch (err) {
+              const msg = Data._extractApiError ? Data._extractApiError(err, 'Failed to reset password.') : (err.message || 'Failed to reset password.');
+              if (errBox) {
+                errBox.textContent = msg;
+                errBox.classList.remove('hidden');
+              } else {
+                Components.showToast(msg, 'error', 5000);
+              }
+            }
+          });
+        }
       });
     });
 
     container.querySelectorAll('.toggle-status-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', async () => {
+        if (btn.disabled) return;
         const users = Data.getUsers();
         const user = users.find(u => u.id === btn.dataset.id);
         if (!user) return;
 
         const nextStatus = user.status === 'Active' ? 'Deactivated' : 'Active';
-        Data.updateUser(user.id, { ...user, status: nextStatus });
-        Components.showToast(`User ${user.fullName} is now ${nextStatus}.`, 'info');
-        this.render(container);
+        btn.disabled = true;
+        try {
+          await Data.updateUser(user.id, { status: nextStatus });
+          Components.showToast(`User ${user.fullName} is now ${nextStatus}.`, 'info');
+          this.render(container);
+        } catch (err) {
+          btn.disabled = false;
+          Components.showToast(Data._extractApiError ? Data._extractApiError(err, 'Failed to update user status.') : (err.message || 'Failed to update user status.'), 'error', 5000);
+        }
       });
     });
   },
@@ -163,6 +242,13 @@ export const UsersView = {
   openUserModal(existing = null, parentContainer) {
     const isEdit = !!existing;
     const teachers = Data.getTeachers();
+    const users = Data.getUsers();
+    const linkedByTeacherId = new Map();
+    users.forEach(u => {
+      if (u.teacherId && (!isEdit || u.id !== existing.id)) {
+        linkedByTeacherId.set(String(u.teacherId), u);
+      }
+    });
 
     const content = `
       <form id="user-form" class="space-y-4 text-xs">
@@ -173,7 +259,7 @@ export const UsersView = {
             name="fullName" 
             required 
             placeholder="e.g. Marian Hassan" 
-            value="${isEdit ? existing.fullName : ''}"
+            value="${isEdit ? escapeHtml(existing.fullName || '') : ''}"
             class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none"
           />
         </div>
@@ -184,8 +270,8 @@ export const UsersView = {
             type="email" 
             name="email" 
             required 
-            placeholder="e.g. staff@alimaama.demo" 
-            value="${isEdit ? existing.email : ''}"
+            placeholder="e.g. staff@alimaama.edu" 
+            value="${isEdit ? escapeHtml(existing.email || '') : ''}"
             class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none font-mono"
           />
         </div>
@@ -211,23 +297,31 @@ export const UsersView = {
           <label class="block font-semibold text-slate-700 mb-1">Link to Teacher Profile</label>
           <select name="teacherId" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-medium">
             <option value="">-- No Linked Teacher Record --</option>
-            ${teachers.map(t => `
-              <option value="${t.id}" ${isEdit && existing.teacherId === t.id ? 'selected' : ''}>
-                ${t.fullName} (${t.phone})
-              </option>
-            `).join('')}
+            ${teachers.map(t => {
+              const linkedUser = linkedByTeacherId.get(String(t.id));
+              const isSelected = isEdit && String(existing.teacherId) === String(t.id);
+              return `
+                <option value="${escapeHtml(t.id)}" ${isSelected ? 'selected' : ''} ${linkedUser && !isSelected ? 'disabled' : ''}>
+                  ${t.teacherCode ? `${escapeHtml(t.teacherCode)} · ` : ''}${escapeHtml(t.fullName)} (${escapeHtml(t.phone)})${linkedUser ? ` — Already linked (${escapeHtml(linkedUser.email)})` : ''}
+                </option>
+              `;
+            }).join('')}
           </select>
+          <p class="mt-1 text-[11px] text-slate-400">Each teacher profile may be linked to at most one login account.</p>
         </div>
 
         ${!isEdit ? `
           <div>
             <label class="block font-semibold text-slate-700 mb-1">Initial Password <span class="text-rose-500">*</span></label>
             <input 
-              type="text" 
+              type="password" 
               name="password" 
               required 
-              value="Demo123!" 
-              class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 font-mono text-blue-700 font-semibold"
+              minlength="8"
+              autocomplete="new-password"
+              placeholder="Enter a strong initial password (min. 8 chars)"
+              value="" 
+              class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none"
             />
           </div>
         ` : ''}
@@ -259,9 +353,18 @@ export const UsersView = {
       });
     }
 
-    document.getElementById('user-form').addEventListener('submit', (e) => {
+    document.getElementById('user-form').addEventListener('submit', async (e) => {
       e.preventDefault();
-      const formData = new FormData(e.target);
+      const form = e.target;
+      const submitBtn = form.querySelector('button[type="submit"]');
+      if (submitBtn?.disabled) return;
+      const origText = submitBtn ? submitBtn.textContent : '';
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = isEdit ? 'Updating...' : 'Creating...';
+      }
+
+      const formData = new FormData(form);
       const payload = {
         fullName: formData.get('fullName'),
         email: formData.get('email'),
@@ -273,20 +376,36 @@ export const UsersView = {
         payload.password = formData.get('password');
       }
 
-      if (isEdit) {
-        Data.updateUser(existing.id, payload);
-        Components.showToast(`User account ${payload.email} updated.`, 'success');
-      } else {
-        const res = Data.addUser(payload);
-        if (!res.success) {
-          Components.showToast(res.reason, 'error');
-          return;
+      try {
+        if (isEdit) {
+          await Data.updateUser(existing.id, payload);
+          Components.showToast(`User account ${payload.email} updated.`, 'success');
+        } else {
+          const res = await Data.addUser(payload);
+          if (!res.success) {
+            Components.showToast(res.reason || 'Could not create user account.', 'error', 5000);
+            if (submitBtn) {
+              submitBtn.disabled = false;
+              submitBtn.textContent = origText;
+            }
+            return;
+          }
+          Components.showToast(`User account ${payload.email} created successfully.`, 'success');
         }
-        Components.showToast(`User account ${payload.email} created successfully.`, 'success');
-      }
 
-      Components.closeModal();
-      this.render(parentContainer);
+        Components.closeModal();
+        this.render(parentContainer);
+      } catch (err) {
+        Components.showToast(
+          Data._extractApiError ? Data._extractApiError(err, 'Failed to save user account.') : (err.message || 'Failed to save user account.'),
+          'error',
+          5000
+        );
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = origText;
+        }
+      }
     });
   }
 };

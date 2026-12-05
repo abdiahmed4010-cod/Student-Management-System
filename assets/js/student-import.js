@@ -12,11 +12,15 @@
  */
 
 import { Data } from './data.js';
-import { Components } from './components.js';
+import { Auth } from './auth.js';
+import { Permissions } from './permissions.js';
+import { Components, escapeHtml, neutralizeSpreadsheetFormula } from './components.js';
 import { I18n } from './i18n.js';
 import * as XLSX from 'xlsx';
 
 export const StudentImport = {
+  MAX_IMPORT_ROWS: 500,
+  _isImporting: false,
   // State for the active import session
   selectedFile: null,
   parsedRows: [],
@@ -422,7 +426,7 @@ export const StudentImport = {
           <div class="bg-white p-3.5 rounded-xl border border-slate-200 shadow-xs">
             <span class="text-slate-400 block text-[10px] font-bold uppercase">Total Rows</span>
             <h3 class="text-xl font-bold text-slate-900 mt-1 tabular-nums">${summary.total}</h3>
-            <span class="text-[11px] text-slate-500">In file: ${this.selectedFile ? this.selectedFile.name : ''}</span>
+            <span class="text-[11px] text-slate-500">In file: ${this.selectedFile ? escapeHtml(this.selectedFile.name) : ''}</span>
           </div>
 
           <div class="bg-emerald-50/70 p-3.5 rounded-xl border border-emerald-200 shadow-xs">
@@ -456,7 +460,7 @@ export const StudentImport = {
               <thead class="bg-slate-100 text-slate-700 font-semibold border-b border-slate-200 sticky top-0 z-10">
                 <tr>
                   <th class="py-2.5 px-3 w-12 text-center">Row</th>
-                  <th class="py-2.5 px-3">Student ID</th>
+                  <th class="py-2.5 px-3">Imported ID (reference)</th>
                   <th class="py-2.5 px-3 min-w-[140px]">Full Name</th>
                   <th class="py-2.5 px-3">Gender</th>
                   <th class="py-2.5 px-3">DOB</th>
@@ -474,27 +478,27 @@ export const StudentImport = {
                     badge = `<span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">Valid</span>`;
                   } else if (r.status === 'DUPLICATE') {
                     rowBg = 'bg-amber-50/40';
-                    badge = `<span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200" title="${r.errors.join('; ')}">Duplicate (Skip)</span>`;
+                    badge = `<span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200" title="${escapeHtml(r.errors.join('; '))}">Duplicate (Skip)</span>`;
                   } else {
                     rowBg = 'bg-rose-50/40';
-                    badge = `<span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200" title="${r.errors.join('; ')}">Invalid</span>`;
+                    badge = `<span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200" title="${escapeHtml(r.errors.join('; '))}">Invalid</span>`;
                   }
 
                   return `
                     <tr class="hover:bg-slate-50 transition-colors ${rowBg}">
-                      <td class="py-2 px-3 text-center text-slate-400 font-mono">${r.rowNum}</td>
-                      <td class="py-2 px-3 font-mono font-medium text-blue-600">${r.studentId}</td>
-                      <td class="py-2 px-3 font-semibold text-slate-900 truncate max-w-[160px]">${r.fullName}</td>
-                      <td class="py-2 px-3">${r.gender}</td>
-                      <td class="py-2 px-3 tabular-nums font-mono text-slate-500">${r.dateOfBirth}</td>
-                      <td class="py-2 px-3 font-mono text-slate-600">${r.parentPhone}</td>
-                      <td class="py-2 px-3 font-medium text-slate-800">${r.className}</td>
-                      <td class="py-2 px-3 tabular-nums text-slate-500">${r.registrationDate}</td>
+                      <td class="py-2 px-3 text-center text-slate-400 font-mono">${escapeHtml(r.rowNum)}</td>
+                      <td class="py-2 px-3 font-mono font-medium text-blue-600">${escapeHtml(r.studentId)}</td>
+                      <td class="py-2 px-3 font-semibold text-slate-900 truncate max-w-[160px]">${escapeHtml(r.fullName)}</td>
+                      <td class="py-2 px-3">${escapeHtml(r.gender)}</td>
+                      <td class="py-2 px-3 tabular-nums font-mono text-slate-500">${escapeHtml(r.dateOfBirth)}</td>
+                      <td class="py-2 px-3 font-mono text-slate-600">${escapeHtml(r.parentPhone)}</td>
+                      <td class="py-2 px-3 font-medium text-slate-800">${escapeHtml(r.className)}</td>
+                      <td class="py-2 px-3 tabular-nums text-slate-500">${escapeHtml(r.registrationDate)}</td>
                       <td class="py-2 px-3 text-right">
                         ${badge}
                         ${r.errors.length > 0 ? `
-                          <div class="text-[10px] text-rose-600 mt-0.5 truncate max-w-[150px] ml-auto" title="${r.errors.join('; ')}">
-                            ${r.errors[0]}
+                          <div class="text-[10px] text-rose-600 mt-0.5 truncate max-w-[150px] ml-auto" title="${escapeHtml(r.errors.join('; '))}">
+                            ${escapeHtml(r.errors[0])}
                           </div>
                         ` : ''}
                       </td>
@@ -513,7 +517,7 @@ export const StudentImport = {
               Ready to import <strong class="text-emerald-700">${summary.valid} valid records</strong>. 
               <span class="text-slate-500">(${summary.duplicate} duplicates skipped, ${summary.invalid} invalid rejected)</span>
             </p>
-            <p class="text-[11px] text-slate-400 mt-0.5">Existing database records will remain completely untouched.</p>
+            <p class="text-[11px] text-slate-500 mt-0.5">Spreadsheet IDs are checked as references only. Django assigns each imported student a new admission number; existing records remain untouched.</p>
           </div>
 
           <div class="flex items-center gap-2 self-end sm:self-auto">
@@ -557,41 +561,57 @@ export const StudentImport = {
   },
 
   async executeImport() {
-    const validRows = this.parsedRows.filter(r => r.status === 'VALID');
-    const duplicateRows = this.parsedRows.filter(r => r.status === 'DUPLICATE');
-    const invalidRows = this.parsedRows.filter(r => r.status === 'INVALID');
-
-    let importedSuccessCount = 0;
-    const failedRows = [];
-
-    for (const r of validRows) {
-      try {
-        await Data.createStudent({
-          id: r.studentId,
-          fullName: r.fullName,
-          gender: r.gender,
-          dateOfBirth: r.dateOfBirth,
-          parentPhone: r.parentPhone,
-          classId: r.classId,
-          registrationDate: r.registrationDate,
-          status: 'Active'
-        });
-        importedSuccessCount++;
-      } catch (error) {
-        const reason = error.message || 'The backend rejected this record.';
-        failedRows.push({ ...r, errors: [...(r.errors || []), reason] });
-      }
+    if (this._isImporting) return;
+    const activeUser = Auth.getCurrentUser();
+    if (!Permissions.isAdmin(activeUser) || !Permissions.hasPermission(activeUser, 'students', 'import')) {
+      Components.showToast('You do not have permission to import students.', 'error', 5000);
+      return;
     }
 
-    this.renderResultStep({
-      imported: importedSuccessCount,
-      skipped: duplicateRows.length,
-      failed: invalidRows.length + failedRows.length,
-      failures: [...duplicateRows, ...invalidRows, ...failedRows]
-    });
+    const validRows = this.parsedRows.filter(r => r.status === 'VALID');
+    if (validRows.length > this.MAX_IMPORT_ROWS) {
+      Components.showToast(`Bulk import is limited to ${this.MAX_IMPORT_ROWS} valid rows per upload.`, 'error', 5000);
+      return;
+    }
 
-    if (this.onSuccessCallback) {
-      this.onSuccessCallback();
+    this._isImporting = true;
+    try {
+      const duplicateRows = this.parsedRows.filter(r => r.status === 'DUPLICATE');
+      const invalidRows = this.parsedRows.filter(r => r.status === 'INVALID');
+
+      let importedSuccessCount = 0;
+      const failedRows = [];
+
+      for (const r of validRows) {
+        try {
+          await Data.createStudent({
+            fullName: r.fullName,
+            gender: r.gender,
+            dateOfBirth: r.dateOfBirth,
+            parentPhone: r.parentPhone,
+            classId: r.classId,
+            registrationDate: r.registrationDate,
+            status: 'Active'
+          });
+          importedSuccessCount++;
+        } catch (error) {
+          const reason = error.message || 'The backend rejected this record.';
+          failedRows.push({ ...r, errors: [...(r.errors || []), reason] });
+        }
+      }
+
+      this.renderResultStep({
+        imported: importedSuccessCount,
+        skipped: duplicateRows.length,
+        failed: invalidRows.length + failedRows.length,
+        failures: [...duplicateRows, ...invalidRows, ...failedRows]
+      });
+
+      if (this.onSuccessCallback) {
+        this.onSuccessCallback();
+      }
+    } finally {
+      this._isImporting = false;
     }
   },
 
@@ -671,16 +691,17 @@ export const StudentImport = {
 
   downloadErrorReport(failures) {
     const headers = ['Row Number', 'Student ID', 'Full Name', 'Class', 'Status', 'Failure Reason'];
+    const csvCell = (val) => `"${neutralizeSpreadsheetFormula(val ?? '').replace(/"/g, '""')}"`;
     const rows = failures.map(f => [
-      `"${f.rowNum}"`,
-      `"${f.studentId}"`,
-      `"${f.fullName.replace(/"/g, '""')}"`,
-      `"${f.className.replace(/"/g, '""')}"`,
-      `"${f.status}"`,
-      `"${f.errors.join('; ').replace(/"/g, '""')}"`
+      typeof f.rowNum === 'number' && Number.isFinite(f.rowNum) ? `"${f.rowNum}"` : csvCell(f.rowNum),
+      csvCell(f.studentId || ''),
+      csvCell(f.fullName || ''),
+      csvCell(f.className || ''),
+      csvCell(f.status || ''),
+      csvCell((f.errors || []).join('; '))
     ]);
 
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
+    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.map(csvCell).join(','), ...rows.map(r => r.join(','))].join('\n');
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
